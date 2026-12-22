@@ -4,7 +4,7 @@ name: Release Drafter
   push:
     branches:
       - main
-  # Roll the draft version over on the 1st of each month even if nothing merges.
+  # Update the draft version on the 1st of each month, also when there are no merges.
   schedule:
     - cron: "5 6 1 * *"
   workflow_dispatch:
@@ -20,13 +20,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0    # need all tags to find the latest release this month
+          fetch-depth: 0    # get all tags, to find the latest release this month
 
       - name: Compute CalVer version
         id: calver
         run: |
           set -euo pipefail
-          # CalVer: YYYY.M.PATCH, where PATCH restarts at 0 each month.
+          # The version is YYYY.M.PATCH. PATCH starts at 0 each month.
           prefix="$(date -u +'%Y.%-m')"
           latest="$(git tag --list "${prefix}.*" | sort -V | tail -n1)"
           if [ -z "${latest}" ]; then

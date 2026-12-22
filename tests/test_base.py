@@ -1,4 +1,4 @@
-"""Structural checks that every client implements exactly the shared interface."""
+"""Checks that each client has the same methods as the shared interface."""
 
 import inspect
 
@@ -13,7 +13,7 @@ CLIENTS = (Hydrawise, HybridClient, RestClient)
 
 
 def _public_methods(cls) -> set[str]:
-    """Public methods defined on cls itself, ignoring anything inherited."""
+    """Returns the public methods that cls defines, without inherited methods."""
     return {
         name
         for name, value in vars(cls).items()
@@ -31,29 +31,28 @@ def _interface_methods() -> set[str]:
 
 @pytest.mark.parametrize("cls", CLIENTS, ids=lambda c: c.__name__)
 def test_client_implements_every_interface_method(cls):
-    """Each client defines every HydrawiseBase method itself.
+    """Each client defines all the HydrawiseBase methods.
 
-    Inheriting the abstract method would leave the class uninstantiable, but
-    this reports precisely which method is missing rather than failing later
-    at construction time.
+    If a client does not define an abstract method, Python cannot create an
+    object of that class. This test shows which method is missing.
     """
     assert not _interface_methods() - _public_methods(cls)
 
 
 @pytest.mark.parametrize("cls", CLIENTS, ids=lambda c: c.__name__)
 def test_client_adds_no_methods_outside_the_interface(cls):
-    """A client must not grow a public method the interface doesn't declare.
+    """A client must not have a public method that is not in the interface.
 
-    update_master_valve previously existed only on Hydrawise, so callers using
-    any other client had no way to reach it. Adding a method to one client
-    without adding it to HydrawiseBase should fail here.
+    Before, only Hydrawise had update_master_valve, so users of the other
+    clients could not call it. This test fails if you add a method to one client
+    and do not add it to HydrawiseBase.
     """
     assert not _public_methods(cls) - _interface_methods()
 
 
 @pytest.mark.parametrize("cls", CLIENTS, ids=lambda c: c.__name__)
 def test_client_signatures_match_the_interface(cls):
-    """Parameter names and order must match, so callers can swap clients."""
+    """The parameter names and their order must match, so that callers can change clients."""
     for name in _interface_methods():
         want = inspect.signature(getattr(HydrawiseBase, name))
         got = inspect.signature(getattr(cls, name))

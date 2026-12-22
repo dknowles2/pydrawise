@@ -1,6 +1,6 @@
-"""Client library for interacting with Hydrawise's REST API.
+"""Client for the Hydrawise REST API.
 
-This library should remain compatible with https://github.com/ptcryan/hydrawiser.
+This module must stay compatible with https://github.com/ptcryan/hydrawiser.
 """
 
 import time
@@ -18,10 +18,10 @@ _TIMEOUT = 10  # seconds
 
 
 class LegacyHydrawiseAsync(RestClient):
-    """Async client library for interacting with the Hydrawise v1 API.
+    """Asynchronous client for the Hydrawise v1 API.
 
-    This is for compatibility with previous pydrawise versions. Please
-    prefer to use rest.RestClient instead.
+    This class exists for compatibility with earlier versions of pydrawise. For
+    new code, use rest.RestClient.
     """
 
     def __init__(
@@ -29,26 +29,27 @@ class LegacyHydrawiseAsync(RestClient):
     ) -> None:
         """Initializer.
 
-        :param user_token: The API key to use for authenticating with the Hydrawise service.
-        :param session: Optional aiohttp ClientSession to use for requests. If not
-            provided, a new session is created for each request. It is the
-            caller's responsibility to close any session that is passed in.
+        :param user_token: The API key for the Hydrawise REST API.
+        :param session: Optional aiohttp ClientSession to use for requests. If you do not
+            give a session, pydrawise creates a new session for each request.
+            If you give a session, you must close it.
         """
         super().__init__(RestAuth(user_token, session=session))
 
 
 class LegacyHydrawise:
-    """Client library for interacting with Hydrawise v1 API.
+    """Synchronous client for the Hydrawise v1 API.
 
-    This should remain (mostly) compatible with https://github.com/ptcryan/hydrawiser
+    This class must stay mostly compatible with
+    https://github.com/ptcryan/hydrawiser.
     """
 
     def __init__(self, user_token: str, load_on_init: bool = True) -> None:
         """Initializer.
 
-        :param user_token: The API key to use for authenticating with the Hydrawise service.
-        :param load_on_init: Whether to synchronously fetch controller info and
-            status as part of initialization.
+        :param user_token: The API key for the Hydrawise REST API.
+        :param load_on_init: Whether to get the controller data and status when the
+            object is created. This blocks until the data arrives.
         """
         self._api_key = user_token
         self.controller_info: dict[str, Any] = {}
@@ -58,9 +59,9 @@ class LegacyHydrawise:
 
     @property
     def current_controller(self) -> dict:
-        """The raw JSON for the account's first (or only) controller.
+        """The raw JSON of the first controller in the account.
 
-        Empty if no controller info has been loaded yet.
+        This is empty if the client has not loaded the controller data.
         """
         controllers = self.controller_info.get("controllers", [])
         if not controllers:
@@ -69,41 +70,41 @@ class LegacyHydrawise:
 
     @property
     def status(self) -> str | None:
-        """Human-readable status string for the current controller (e.g. "All good!")."""
+        """Status text of the current controller (for example, "All good!")."""
         return self.current_controller.get("status")
 
     @property
     def controller_id(self) -> int | None:
-        """Unique identifier of the current controller."""
+        """ID of the current controller."""
         return self.current_controller.get("controller_id")
 
     @property
     def customer_id(self) -> int | None:
-        """Unique identifier of the authenticated customer account."""
+        """ID of the customer account."""
         return self.controller_info.get("customer_id")
 
     @property
     def num_relays(self) -> int:
-        """Number of zones (relays) attached to the current controller."""
+        """Number of zones (relays) on the current controller."""
         return len(self.controller_status.get("relays", []))
 
     @property
     def relays(self) -> list[dict]:
-        """Raw JSON for each zone (relay) attached to the current controller.
+        """Raw JSON of each zone (relay) on the current controller.
 
-        Sorted by zone number.
+        The list is in the sequence of the zone numbers.
         """
         relays = self.controller_status.get("relays", [])
         return sorted(relays, key=lambda r: r["relay"])
 
     @property
     def relays_by_id(self) -> dict[int, dict]:
-        """Raw zone JSON keyed by each zone's unique relay id."""
+        """Raw JSON of each zone. The keys are the relay IDs."""
         return {r["relay_id"]: r for r in self.controller_status.get("relays", [])}
 
     @property
     def relays_by_zone_number(self) -> dict[int, dict]:
-        """Raw zone JSON keyed by zone (relay) number."""
+        """Raw JSON of each zone. The keys are the zone (relay) numbers."""
         return {r["relay"]: r for r in self.controller_status.get("relays", [])}
 
     @property
@@ -113,16 +114,16 @@ class LegacyHydrawise:
 
     @property
     def sensors(self) -> list[dict]:
-        """Raw JSON for the sensors attached to the current controller."""
+        """Raw JSON of the sensors on the current controller."""
         return self.controller_status.get("sensors", [])
 
     @property
     def running(self) -> str | None:
-        """Raw JSON describing the zone that is currently running, if any."""
+        """Raw JSON of the zone that runs now, if there is one."""
         return self.controller_status.get("running")
 
     def update_controller_info(self) -> bool:
-        """Refreshes controller info and status from the Hydrawise service.
+        """Gets the latest controller data and status from Hydrawise.
 
         :rtype: bool
         """
@@ -152,12 +153,12 @@ class LegacyHydrawise:
         return self._get("statusschedule.php")
 
     def suspend_zone(self, days: int, zone: int | None = None) -> dict:
-        """Suspends a zone's (or all zones') schedule for a number of days.
+        """Suspends the schedule of one zone or all zones for a number of days.
 
-        :param days: Number of days to suspend for, starting now. If not
-            positive, any existing suspension is cleared instead.
-        :param zone: Zone (relay) number to suspend. If not specified, all
-            zones on the current controller are suspended.
+        :param days: Number of days to suspend for, from now. If this is zero or less,
+            the method removes the current suspension.
+        :param zone: Number of the zone (relay) to suspend. If you do not give a number,
+            the method suspends all the zones on the current controller.
         :rtype: dict
         """
         params: dict[str, Any] = {}
@@ -180,12 +181,12 @@ class LegacyHydrawise:
         return self._get("setzone.php", **params)
 
     def run_zone(self, minutes: int, zone: int | None = None) -> dict:
-        """Starts or stops a zone's (or all zones') run cycle.
+        """Starts or stops one zone or all zones.
 
-        :param minutes: Number of minutes to run for. If not positive, the
-            zone(s) are stopped instead.
-        :param zone: Zone (relay) number to run or stop. If not specified,
-            all zones on the current controller are run or stopped.
+        :param minutes: Number of minutes to run for. If this is zero or less, the
+            method stops the zones.
+        :param zone: Number of the zone (relay) to start or stop. If you do not give a
+            number, the method starts or stops all the zones on the current controller.
         :rtype: dict
         """
         params: dict[str, Any] = {}

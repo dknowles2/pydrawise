@@ -11,19 +11,19 @@ from pytest import fixture
 from pydrawise.schema import Controller, Sensor, User, Zone
 from pydrawise.schema_utils import deserialize
 
-# A number of tests assert on UTC offsets and epoch timestamps derived from
-# naive datetimes. Pin the process timezone to UTC so those assertions are
-# reproducible on any contributor's machine, not just UTC CI runners.
+# Some tests compare UTC offsets and epoch timestamps that come from datetimes
+# without a timezone. Set the timezone of the process to UTC, so that these
+# tests give the same result on all computers.
 os.environ["TZ"] = "UTC"
 time.tzset()
 
 
 class MockServer:
-    """A minimal aiohttp-based HTTP server for mocking outgoing requests.
+    """A small aiohttp HTTP server that returns mock responses.
 
-    Routes are looked up dynamically via a single catch-all handler so that
-    `add()` can be called after the server has started (the aiohttp router is
-    frozen once the app is running and cannot accept new routes).
+    One handler receives all requests and finds the correct response. Thus, you
+    can call `add()` after the server starts. The aiohttp router does not accept
+    new routes after the application starts.
     """
 
     def __init__(self) -> None:
@@ -52,9 +52,9 @@ class MockServer:
         body=None,
         delay: float = 0,
     ):
-        """Registers a canned response for the given method and path.
+        """Sets the response for the given method and path.
 
-        :param delay: Seconds to stall before responding, for timeout tests.
+        :param delay: Number of seconds to wait before the response, for timeout tests.
         """
         self._routes[(method, path)] = {
             "status": status,
@@ -83,14 +83,14 @@ async def mock_server():
 
 @fixture
 async def client_session():
-    """A caller-owned session, as Home Assistant supplies to the library."""
+    """A session that the caller owns, such as the one that Home Assistant supplies."""
     async with aiohttp.ClientSession() as session:
         yield session
 
 
 @fixture
 def session_spy(monkeypatch):
-    """Records requests made through one specific session instance."""
+    """Records the requests that use one specified session."""
 
     def spy_on(session: aiohttp.ClientSession) -> list:
         calls = []
@@ -108,7 +108,7 @@ def session_spy(monkeypatch):
 
 @fixture
 def request_spy(monkeypatch):
-    """Captures outgoing aiohttp requests while letting them proceed normally."""
+    """Records the aiohttp requests, and still sends them."""
     calls = []
     orig_request = aiohttp.ClientSession._request
 

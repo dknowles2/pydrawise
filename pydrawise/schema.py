@@ -1,4 +1,4 @@
-"""GraphQL API schema for pydrawise."""
+"""Python types for the Hydrawise GraphQL API schema."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from pydantic.dataclasses import dataclass as _pydantic_dataclass
 from pydantic.dataclasses import is_pydantic_dataclass, rebuild_dataclass
 from pydantic_core.core_schema import ValidatorFunctionWrapHandler
 
-# The names in this file are from the GraphQL schema and don't always adhere to
-# the naming scheme that pylint expects.
+# The names in this file come from the GraphQL schema. Some of them do not follow the
+# naming rules of pylint.
 # pylint: disable=invalid-name
 
 SCHEMA_TEXT = resources.files(__package__).joinpath("hydrawise.graphql").read_text()
@@ -28,31 +28,33 @@ DSL_SCHEMA = DSLSchema(build_ast_schema(parse(SCHEMA_TEXT)))
 
 _T = TypeVar("_T")
 
-# The Hydrawise API speaks camelCase while these dataclasses are snake_case, so
-# every type below deserializes by alias. Field names have to be accepted too:
-# pydantic routes a dataclass's __init__ through the same validator, and the
-# REST paths (rest.py, Zone.from_json, Controller.from_json) construct these
-# types with ordinary snake_case keyword arguments.
+# The Hydrawise API uses camelCase names, but these dataclasses use snake_case
+# names. Thus, each type below has camelCase aliases for its fields. The types
+# must also accept the snake_case names, because pydantic uses the same
+# validator for the __init__ of a dataclass. The REST code (rest.py,
+# Zone.from_json and Controller.from_json) creates these types with snake_case
+# keyword arguments.
 _PYDANTIC_CONFIG = ConfigDict(
     alias_generator=to_camel, validate_by_alias=True, validate_by_name=True
 )
 
-# Field metadata key set by _optional_field. See _fall_back_on_default.
+# Field metadata key that _optional_field sets. See fall_back_on_default.
 _OPTIONAL_FIELD_METADATA = "pydrawise_optional"
 
-# Field metadata key set by _sensitive_field (and by _optional_field's
-# `sensitive` argument). Read by the diagnostics module, which replaces such a
-# field's value with a placeholder.
+# Field metadata key that _sensitive_field sets. _optional_field also sets it if
+# its `sensitive` argument is True. The diagnostics module reads this key, and
+# replaces the value of the field with a placeholder.
 _SENSITIVE_FIELD_METADATA = "pydrawise_sensitive"
 
 
 class _WireType:
-    """Marks the GraphQL type a field is deserialized from.
+    """Marks the GraphQL type that the API sends for a field.
 
-    Only needed when the wire type is a GraphQL object but the field exposes a
-    native Python type -- `DateTime` arriving as a `datetime`, say.
-    `schema_utils.get_selectors` reads this to know it must emit a
-    sub-selection for the field rather than treating it as a scalar leaf.
+    Use this marker only when the API sends a GraphQL object, but the Python
+    field has a native type. For example, the API sends a `DateTime` object and
+    the field is a `datetime`. `schema_utils.get_selectors` reads this marker.
+    The marker tells it to select the sub-fields of the object, and not to use
+    the field as a single value.
 
     :meta private:
     """
@@ -65,9 +67,10 @@ _GRAPHQL_TYPE_NAMES: dict[type, str] = {}
 
 
 def _type_name(name: str) -> Callable[[type[_T]], type[_T]]:
-    """Declares the GraphQL type a dataclass deserializes from.
+    """Sets the name of the GraphQL type for a dataclass.
 
-    Only needed when the names differ; otherwise the class name is used.
+    This is necessary only when the names are different. If you do not use it,
+    the GraphQL name is the class name.
 
     :meta private:
     """
@@ -80,7 +83,7 @@ def _type_name(name: str) -> Callable[[type[_T]], type[_T]]:
 
 
 def _graphql_type_name(cls: Any) -> str:
-    """Returns the GraphQL type name a dataclass deserializes from.
+    """Returns the name of the GraphQL type for a dataclass.
 
     :meta private:
     """
@@ -88,9 +91,9 @@ def _graphql_type_name(cls: Any) -> str:
 
 
 def _optional_field(*args: Any, sensitive: bool = False, **kwargs: Any) -> Any:
-    """Declares a field that falls back to its default when the API sends null.
+    """Declares a field that uses its default value when the API sends null.
 
-    :param sensitive: Whether the field holds sensitive information. See
+    :param sensitive: Whether the field contains sensitive information. See
         `_sensitive_field`.
 
     :meta private:
@@ -102,11 +105,11 @@ def _optional_field(*args: Any, sensitive: bool = False, **kwargs: Any) -> Any:
 
 
 def _sensitive_field(*args: Any, **kwargs: Any) -> Any:
-    """Declares a field that holds sensitive information.
+    """Declares a field that contains sensitive information.
 
-    `diagnostics.redacted_dump` replaces such a field's value with
-    `diagnostics.REDACTED`, so that a dump can be attached to a bug report
-    without leaking account or hardware identity.
+    `diagnostics.redacted_dump` replaces the value of this field with
+    `diagnostics.REDACTED`. Thus, a user can attach a dump to a bug report, and
+    the dump does not identify the account or the hardware.
 
     :meta private:
     """
@@ -118,11 +121,12 @@ def _sensitive_field(*args: Any, **kwargs: Any) -> Any:
 
 
 def _optional_field_names(cls: type) -> frozenset[str]:
-    """Names of the fields on `cls` that _optional_field declared.
+    """Returns the names of the fields on `cls` that _optional_field declared.
 
-    Called before pydantic processes the class, so `dataclasses.fields` isn't
-    available yet -- the raw Field objects are still plain class attributes.
-    Inherited names come from the already-decorated base classes.
+    This function runs before pydantic processes the class, so
+    `dataclasses.fields` is not available. At this time, the Field objects are
+    still class attributes. The names of inherited fields come from the base
+    classes, which pydantic has already processed.
 
     :meta private:
     """
@@ -139,31 +143,31 @@ def _optional_field_names(cls: type) -> frozenset[str]:
 
 @dataclass_transform(field_specifiers=(field, _optional_field, _sensitive_field))
 def _dataclass(cls: type[_T]) -> type[_T]:
-    """Declares a dataclass that deserializes from camelCased GraphQL JSON.
+    """Declares a dataclass that can read GraphQL JSON with camelCase names.
 
-    Wraps `pydantic.dataclasses.dataclass`, so the result is still a real
-    dataclass -- `dataclasses.fields()` and `is_dataclass()` work on it, which
-    is what lets `schema_utils.get_selectors` walk it.
+    This decorator uses `pydantic.dataclasses.dataclass`, so the result is a
+    real dataclass. `dataclasses.fields()` and `is_dataclass()` work with it,
+    and `schema_utils.get_selectors` needs them.
 
     :meta private:
     """
     optional = _optional_field_names(cls)
-    # Deserialization is by alias, so an error is reported under whichever
-    # spelling the payload used.
+    # An error can contain either form of the field name. It contains the form
+    # that the JSON data used.
     keys = optional | {to_camel(name) for name in optional}
 
     def fall_back_on_default(
         _cls: type, data: Any, handler: ValidatorFunctionWrapHandler
     ) -> Any:
-        """Falls back to the default for any _optional_field that won't parse.
+        """Uses the default value for each _optional_field that is not valid.
 
-        The Hydrawise API regularly sends null -- or a half-populated object --
-        where its own schema promises a value. Dropping the offending key lets
-        pydantic substitute the field's default, which is what callers expect.
+        The Hydrawise API frequently sends null, or an object with missing data, where
+        its schema specifies a value. This function removes the keys that are not valid.
+        pydantic then uses the default values of those fields, as callers expect.
 
-        Only applies while deserializing a payload: constructing one of these
-        dataclasses directly passes ArgsKwargs rather than a mapping, and those
-        errors are the caller's own and stay fatal.
+        This applies only to JSON data from the API. If code creates one of these
+        dataclasses directly, the data is an ArgsKwargs object and not a dict. Errors in
+        that data are errors in the code, so this function raises them again.
         """
         try:
             return handler(data)
@@ -180,9 +184,9 @@ def _dataclass(cls: type[_T]) -> type[_T]:
             return handler({k: v for k, v in data.items() if k not in dropped})
 
     cls._pydrawise_optional_fields = optional  # type: ignore[attr-defined]
-    # pydantic types model_validator for decorator use inside a class body,
-    # where it can infer the model type; applying it programmatically like this
-    # is correct at runtime but outside what those overloads describe.
+    # The type hints of model_validator are for its use as a decorator in a
+    # class body. There, pydantic can find the model type. This direct call is
+    # correct when the code runs, but the type hints do not include it.
     validator = model_validator(mode="wrap")(
         classmethod(fall_back_on_default)  # type: ignore[arg-type]
     )
@@ -191,7 +195,7 @@ def _dataclass(cls: type[_T]) -> type[_T]:
 
 
 def _now() -> datetime:
-    """Current datetime.
+    """Returns the current date and time, without microseconds.
 
     :meta private:
     """
@@ -202,7 +206,7 @@ default_datetime = _now
 
 
 def _duration(unit: str) -> BeforeValidator:
-    """Deserializes a bare count of `unit` into a timedelta.
+    """Converts a number of `unit` into a timedelta.
 
     :meta private:
     """
@@ -216,7 +220,7 @@ def _duration(unit: str) -> BeforeValidator:
 
 
 def _from_timestamp(value: Any) -> Any:
-    """Deserializes a Unix timestamp into a datetime.
+    """Converts a Unix timestamp into a datetime.
 
     :meta private:
     """
@@ -226,7 +230,7 @@ def _from_timestamp(value: Any) -> Any:
 
 
 def _from_hour_minute(value: Any) -> Any:
-    """Deserializes an "HH:MM" string into a time.
+    """Converts an "HH:MM" string into a time.
 
     :meta private:
     """
@@ -235,11 +239,11 @@ def _from_hour_minute(value: Any) -> Any:
     return value
 
 
-# Converted field types. Each pairs the Python type a field exposes with the
-# converter that turns the wire representation into it. The converters all pass
-# an already-converted value straight through, so these types stay usable as
-# ordinary constructor arguments -- which the REST paths in Zone.from_json and
-# Controller.from_json rely on.
+# Types for fields that need a conversion. Each one contains the Python type of
+# the field, and the function that converts the API value into that type. If a
+# value already has the Python type, the function does not change it. Thus, you
+# can also use Python values as constructor arguments. The REST code in
+# Zone.from_json and Controller.from_json needs this.
 _Minutes = Annotated[timedelta, _duration("minutes")]
 _Seconds = Annotated[timedelta, _duration("seconds")]
 _Timestamp = Annotated[datetime, BeforeValidator(_from_timestamp)]
@@ -251,7 +255,7 @@ class _AutoEnum(Enum):
     def _generate_next_value_(
         name: str, start: int, count: int, last_values: list[Any]
     ) -> str:
-        """Determines the value for an auto() call."""
+        """Returns the value for an auto() call."""
         return name
 
 
@@ -265,7 +269,7 @@ class StatusCodeEnum(_AutoEnum):
 
 @_dataclass
 class StatusCodeAndSummary:
-    """A response status code and a human-readable summary."""
+    """A response status code and a summary that a person can read."""
 
     status: StatusCodeEnum = StatusCodeEnum.OK
     summary: str = ""
@@ -273,7 +277,7 @@ class StatusCodeAndSummary:
 
 @_dataclass
 class LocalizedValueType:
-    """A localized value."""
+    """A value and its unit of measurement."""
 
     value: float = _optional_field(default=0.0)
     unit: str = _optional_field(default="")
@@ -289,9 +293,9 @@ class SelectedOption:
 
 @_dataclass
 class DateTime:
-    """A date & time.
+    """A date and time.
 
-    This is only used for serialization and deserialization.
+    Use this type only to convert data to or from the GraphQL format.
     """
 
     value: str = ""
@@ -299,15 +303,15 @@ class DateTime:
 
     @staticmethod
     def from_json(dt: DateTime) -> datetime:
-        """Converts a DateTime to a native python type."""
+        """Converts a DateTime to a Python datetime."""
         return datetime.fromtimestamp(dt.timestamp)
 
     @staticmethod
     def to_json(dt: datetime) -> DateTime:
-        """Converts a native datetime to a DateTime GraphQL type."""
+        """Converts a Python datetime to a GraphQL DateTime."""
         local = dt
         if local.tzinfo is None:
-            # Make sure we have a timezone set so strftime outputs a valid string.
+            # Make sure that there is a timezone, so that strftime makes a valid string.
             local = local.replace(tzinfo=datetime.now(UTC).astimezone().tzinfo)
         return DateTime(
             value=local.strftime("%a, %d %b %y %H:%M:%S %z"),
@@ -316,7 +320,7 @@ class DateTime:
 
 
 def _from_datetime_object(value: Any) -> Any:
-    """Deserializes a GraphQL DateTime object into a datetime.
+    """Converts a GraphQL DateTime object into a datetime.
 
     :meta private:
     """
@@ -329,7 +333,7 @@ def _from_datetime_object(value: Any) -> Any:
     return value
 
 
-#: A datetime that arrives on the wire as a GraphQL `DateTime` object.
+#: A datetime that the API sends as a GraphQL `DateTime` object.
 _GqlDateTime = Annotated[
     datetime, BeforeValidator(_from_datetime_object), _WireType(DateTime)
 ]
@@ -347,7 +351,7 @@ class BaseZone:
 
 @_dataclass
 class CycleAndSoakSettings:
-    """Cycle and soak durations."""
+    """Durations of the watering cycle and of the soak time after it."""
 
     cycle_duration: _Minutes = timedelta()
     soak_duration: _Minutes = timedelta()
@@ -355,7 +359,7 @@ class CycleAndSoakSettings:
 
 @_dataclass
 class RunTimeGroup:
-    """The runtime of a watering program group."""
+    """The run time of a watering program group."""
 
     id: int = 0
     name: str = _optional_field(default="")
@@ -364,7 +368,7 @@ class RunTimeGroup:
 
 @_dataclass
 class WateringPeriodicity:
-    """Watering frequency description (e.g., "Every Program Start Time")."""
+    """How often watering occurs (for example, "Every Program Start Time")."""
 
     value: int = _optional_field(default=0)
     label: str = _optional_field(default="")
@@ -382,8 +386,7 @@ class ProgramWateringFrequency:
 @_dataclass
 @_type_name("StandardProgram")
 class StandardProgramRef:
-    """Super small base class to reference a watering program without having
-    to pull in all the voluminous sub-fields."""
+    """A small class that refers to a watering program, without its many other fields."""
 
     id: int = 0
     name: str = ""
@@ -392,8 +395,7 @@ class StandardProgramRef:
 @_dataclass
 @_type_name("AdvancedProgram")
 class AdvancedProgramRef:
-    """Super small base class to reference a watering program without having
-    to pull in all the voluminous sub-fields."""
+    """A small class that refers to a watering program, without its many other fields."""
 
     id: int = 0
     name: str = ""
@@ -424,7 +426,7 @@ class AdvancedProgram(Program):
 
 
 class AdvancedProgramDayPatternEnum(_AutoEnum):
-    """A value for an advanced watering program day pattern."""
+    """The days on which an advanced watering program runs."""
 
     EVEN = auto()
     ODD = auto()
@@ -472,7 +474,7 @@ class ApplicableSchedulingMethod:
 
 @_dataclass
 class WateringProgramAdjustment:
-    """A conditional watering adjustment (weather rule) for a program."""
+    """A watering adjustment for a program that depends on a condition (a weather rule)."""
 
     id: int = 0
     label: str = ""
@@ -483,7 +485,7 @@ class WateringProgramAdjustment:
 
 @_dataclass
 class StandardProgramPeriodicity:
-    """Program frequency for a standard program."""
+    """How often a standard program runs."""
 
     period: int = 0
     series_start: _GqlDateTime = field(default_factory=default_datetime)
@@ -505,7 +507,7 @@ class StandardProgram(Program):
 
 @_dataclass
 class StandardProgramApplication:
-    """A standard watering program application."""
+    """The use of a standard watering program for a zone."""
 
     zone: BaseZone = field(default_factory=BaseZone)
     standard_program: StandardProgram = field(default_factory=StandardProgram)
@@ -515,7 +517,7 @@ class StandardProgramApplication:
 @_dataclass
 @_type_name("StandardProgram")
 class _StandardProgramDetails(StandardProgram):
-    """A StandardProgram with controller-scoped adjustments and applications.
+    """A StandardProgram with its conditional adjustments and the zones that use it.
 
     :meta private:
     """
@@ -539,7 +541,7 @@ class StandardWateringSettings(WateringSettings):
 
 @_dataclass
 class RunStatus:
-    """Run status."""
+    """Status of a run."""
 
     value: int = _optional_field(default=0)
     label: str = _optional_field(default="")
@@ -607,17 +609,17 @@ class Zone(BaseZone):
 
     @classmethod
     def from_json(cls, zone_json: dict) -> Zone:
-        """Builds a new Zone from a REST API "relay" JSON object.
+        """Creates a Zone from a "relay" JSON object of the REST API.
 
-        :param zone_json: A single relay entry, as returned by the REST
-            API's statusschedule.php endpoint.
+        :param zone_json: One relay object from the statusschedule.php endpoint of the
+            REST API.
         :rtype: Zone
         """
         zone = Zone(
             id=zone_json["relay_id"],
-            # The REST API sends a bare integer where the GraphQL API sends a
-            # SelectedOption. Wrap it so a Zone has the same shape regardless of
-            # which API produced it -- HybridClient merges the two.
+            # The REST API sends an integer, but the GraphQL API sends a SelectedOption.
+            # Convert the integer to a SelectedOption, so that a Zone has the same
+            # structure for the two APIs. HybridClient uses data from both.
             number=SelectedOption(value=zone_json["relay"]),
             name=zone_json["name"],
         )
@@ -627,39 +629,41 @@ class Zone(BaseZone):
     def update_with_json(
         self, zone_json: dict, *, trust_suspension_sentinel: bool = True
     ) -> None:
-        """Updates this Zone's schedule and status from a REST API "relay" JSON object.
+        """Updates the schedule and status of this Zone from a "relay" JSON object of the REST API.
 
-        :param zone_json: A single relay entry, as returned by the REST
-            API's statusschedule.php endpoint.
-        :param trust_suspension_sentinel: Whether the REST API's ambiguous
-            "suspended" sentinel value should be treated as authoritative for
-            this zone. Callers with a more reliable source of truth (e.g.
-            HybridClient, once it already knows this zone's real suspension
-            state from the GraphQL API) should pass False so the sentinel can
-            only corroborate a suspension already known, never originate one.
+        :param zone_json: One relay object from the statusschedule.php endpoint of the
+            REST API.
+        :param trust_suspension_sentinel: Whether to believe the special value that the
+            REST API sends for a suspended zone. The API also sends this value for zones
+            that are not suspended. Set this to False if you have better data about the
+            zone. For example, HybridClient sets it to False when it already has the
+            suspension status from the GraphQL API. If this is False, the special value
+            can only confirm a suspension that is already known. It cannot start a new
+            one.
         """
         current_run = None
         next_run = None
         if zone_json["time"] == 1:
-            # Zone is currently running; it cannot be suspended.
+            # The zone runs now, so it cannot be suspended.
             current_run = ScheduledZoneRun(
                 remaining_time=timedelta(seconds=zone_json["run"]),
             )
             self.status = ZoneStatus(suspended_until=None)
         elif zone_json["time"] == 1576800000 or zone_json.get("type") == 110:
-            # The REST API sends this same sentinel both for a truly
-            # suspended zone and for one that's merely being held off by
-            # e.g. a rain sensor -- it can't tell the two apart. Callers that
-            # already have a more reliable source of truth for this zone
-            # (e.g. HybridClient, which only falls back to REST when its
-            # cached zone was last populated by the GraphQL API) pass
-            # trust_suspension_sentinel=False so the sentinel is only used to
-            # corroborate a suspension we already know about, never to
-            # originate one -- treating it as authoritative produced false
-            # positives that then flapped back to unsuspended on the next
-            # GraphQL poll. Callers with no other source of truth (e.g. a
-            # brand new Zone built straight from REST data) keep the default
-            # of trusting it, since it's the only signal available.
+            # The REST API sends this special value for a suspended zone. It also sends
+            # the same value for a zone that does not run for a different reason, such
+            # as a rain sensor. We cannot know the reason from the REST data.
+            #
+            # Some callers have better data about the zone. For example, HybridClient
+            # usually has data from the GraphQL API, and uses REST only when it reaches
+            # the GraphQL limit. These callers set trust_suspension_sentinel=False.
+            # Then, the special value can only confirm a suspension that we already know
+            # about. Before we added this flag, zones changed to suspended by mistake,
+            # and changed back at the next GraphQL poll.
+            #
+            # Other callers have no better data, such as when they create a new Zone
+            # from REST data. They use the default value (True), because the special
+            # value is the only data available.
             if trust_suspension_sentinel or self.status.suspended_until is not None:
                 self.status = ZoneStatus(suspended_until=datetime.max)
         else:
@@ -671,10 +675,9 @@ class Zone(BaseZone):
                 normal_duration=duration,
                 duration=duration,
             )
-            # Do NOT overwrite self.status.suspended_until here. The REST API
-            # cannot represent non-permanent suspensions (e.g. those set via the
-            # GraphQL API), so leaving the existing value in place preserves any
-            # suspension that was established through the GraphQL API.
+            # Do NOT change self.status.suspended_until here. The REST API cannot show a
+            # suspension that has an end date, such as one from the GraphQL API. If we
+            # keep the current value, we do not lose that suspension.
         self.scheduled_runs = ScheduledZoneRuns(
             current_run=current_run,
             next_run=next_run,
@@ -683,7 +686,7 @@ class Zone(BaseZone):
 
 @_dataclass
 class ProgramStartTimeApplication:
-    """Application of a start time to a program."""
+    """The zones that use a program start time."""
 
     all: bool = False
     zones: list[BaseZone] = _optional_field(default_factory=list)
@@ -731,7 +734,7 @@ class ControllerHardware:
 
 
 class CustomSensorTypeEnum(_AutoEnum):
-    """A value for a sensor type."""
+    """The type of a sensor."""
 
     LEVEL_OPEN = auto()
     LEVEL_CLOSED = auto()
@@ -764,7 +767,7 @@ class SensorStatus:
 
 @_dataclass
 class SensorFlowSummary:
-    """Summary of a sensor's water flow."""
+    """Summary of the water flow that a sensor measured."""
 
     total_water_volume: LocalizedValueType = _optional_field(
         default_factory=LocalizedValueType
@@ -784,7 +787,7 @@ class Sensor:
 @_dataclass
 @_type_name("Sensor")
 class SensorWithFlowSummary(Sensor):
-    """A Sensor, as returned by its `flowSummary` method."""
+    """A Sensor with the result of its `flowSummary` query."""
 
     flow_summary: SensorFlowSummary | None = _optional_field(
         default_factory=SensorFlowSummary
@@ -793,19 +796,19 @@ class SensorWithFlowSummary(Sensor):
 
 @_dataclass
 class _WaterTime:
-    """A water time duration."""
+    """A duration of watering."""
 
     value: _Minutes = _optional_field(default=timedelta())
 
 
 @_dataclass
 class ActualWaterTime(_WaterTime):
-    """An actual water time duration."""
+    """The actual duration of watering."""
 
 
 @_dataclass
 class NormalWaterTime(_WaterTime):
-    """A normal water time duration."""
+    """The normal duration of watering."""
 
 
 @_dataclass
@@ -833,7 +836,7 @@ class RunStatusType:
 
 @_dataclass
 class RunStopReasonType:
-    """Why a reported zone run stopped."""
+    """The reason that a reported zone run stopped."""
 
     finished_normally: bool = False
     description: list[str] = field(default_factory=list)
@@ -842,7 +845,7 @@ class RunStopReasonType:
 @_dataclass
 @_type_name("RunEventType")
 class RunEvent:
-    """A Hydrawise run event type."""
+    """A Hydrawise run event."""
 
     id: str = ""
     zone: BaseZone = field(default_factory=BaseZone)
@@ -869,14 +872,14 @@ class RunEvent:
 
 @_dataclass
 class WateringReportEntry:
-    """A Hydrawise watering report entry."""
+    """An entry in a Hydrawise watering report."""
 
     run_event: RunEvent = _optional_field(default_factory=RunEvent)
 
 
 @_dataclass
 class MasterValve:
-    """A master valve setting for a controller."""
+    """The master valve settings of a controller."""
 
     zone_number: SelectedOption | None = None
     delay: int | None = None
@@ -904,10 +907,10 @@ class Controller:
 
     @classmethod
     def from_json(cls, controller_json: dict) -> Controller:
-        """Builds a new Controller from a REST API "controller" JSON object.
+        """Creates a Controller from a "controller" JSON object of the REST API.
 
-        :param controller_json: A single controller entry, as returned by
-            the REST API's customerdetails.php endpoint.
+        :param controller_json: One controller object from the customerdetails.php
+            endpoint of the REST API.
         :rtype: Controller
         """
         controller = Controller(
@@ -921,10 +924,10 @@ class Controller:
         return controller
 
     def update_with_json(self, controller_json: dict) -> None:
-        """Updates this Controller's last contact time from a REST API "controller" JSON object.
+        """Updates the last contact time of this Controller from a "controller" JSON object of the REST API.
 
-        :param controller_json: A single controller entry, as returned by
-            the REST API's customerdetails.php endpoint.
+        :param controller_json: One controller object from the customerdetails.php
+            endpoint of the REST API.
         """
         self.last_contact_time = datetime.fromtimestamp(controller_json["last_contact"])
         self.online = True
@@ -932,7 +935,7 @@ class Controller:
 
 @_dataclass
 class UnitsSummary:
-    """Summary of user unit preferences."""
+    """The units of measurement that the user prefers."""
 
     units_name: str = ""
 
@@ -965,11 +968,11 @@ class DaysOfWeekEnum(_AutoEnum):
 class ControllerWaterUseSummary:
     """Water use summary for a controller.
 
-    Active use means water use during a scheduled or manual zone run.
-    Inactive use means water use when no zone was actively running. This can happen when
-    faucets (i.e., garden hoses) are installed downstream of the flow meter. Water use
-    is only reported in the presence of a flow sensor. Active watering time is always
-    reported.
+    Active use is water that flows during a scheduled or manual zone run.
+    Inactive use is water that flows when no zone runs. For example, this occurs
+    when a garden hose is connected after the flow meter. The water use is
+    available only if the controller has a flow sensor. The active watering time
+    is always available.
     """
 
     _pydrawise_type = True
@@ -984,14 +987,15 @@ class ControllerWaterUseSummary:
 
 
 def _build_deferred_schemas() -> None:
-    """Builds the schemas pydantic deferred at class creation.
+    """Builds the pydantic schemas that were not complete when Python created the classes.
 
-    Types that reference a type declared further down this module can't get
-    their pydantic schema when they are created, so pydantic builds it on
-    first use instead. Building it then picks up whatever ``datetime`` is at
-    that moment: under freezegun's ``freeze_time`` that is ``FakeDatetime``,
-    which pydantic can't generate a schema for. Building everything at import
-    keeps that first use from depending on the caller's state.
+    Some types refer to a type that is defined later in this module. pydantic
+    cannot build the schema of such a type when Python creates the class, so it
+    builds the schema at the first use. The schema then contains the
+    ``datetime`` class that exists at that time. With ``freeze_time`` from
+    freezegun, that class is ``FakeDatetime``, and pydantic cannot build a
+    schema for it. To prevent this problem, we build all the schemas when Python
+    imports this module.
 
     :meta private:
     """

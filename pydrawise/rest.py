@@ -1,4 +1,4 @@
-"""Asynchronous client library for interacting with Hydrawise's REST API."""
+"""Asynchronous client for the Hydrawise REST API."""
 
 from collections.abc import Iterable
 from datetime import datetime, timedelta
@@ -21,15 +21,15 @@ from .schema import (
 
 
 class RestClient(HydrawiseBase):
-    """Async client library for interacting with the Hydrawise v1 REST API.
+    """Asynchronous client for the Hydrawise v1 REST API.
 
-    This should remain compatible with client.Hydrawise.
+    This client must stay compatible with client.Hydrawise.
     """
 
     def __init__(self, auth: RestAuth) -> None:
         """Initializer.
 
-        :param auth: Handles authentication and transport.
+        :param auth: Object that authenticates and sends requests.
         """
         self._auth = auth
         self.next_poll = timedelta(0)
@@ -41,9 +41,9 @@ class RestClient(HydrawiseBase):
         return json
 
     async def get_user(self, fetch_zones: bool = True) -> User:
-        """Retrieves the currently authenticated user.
+        """Gets the authenticated user.
 
-        :param fetch_zones: When True, also fetch zones.
+        :param fetch_zones: Whether to include zones in the response.
         :rtype: User
         """
         resp_json = await self._get("customerdetails.php")
@@ -62,10 +62,10 @@ class RestClient(HydrawiseBase):
     async def get_controllers(
         self, fetch_zones: bool = True, fetch_sensors: bool = True
     ) -> list[Controller]:
-        """Retrieves all controllers associated with the currently authenticated user.
+        """Gets all the controllers in the user's account.
 
-        :param fetch_zones: When True, also fetch zones.
-        :param fetch_sensors: Ignored; the v1 REST API doesn't report sensors.
+        :param fetch_zones: Whether to include zones in the response.
+        :param fetch_sensors: Not used. The v1 REST API does not report sensors.
         :rtype: list[Controller]
         """
         _ = fetch_sensors  # unused
@@ -77,27 +77,27 @@ class RestClient(HydrawiseBase):
         return controllers
 
     async def get_controller(self, controller_id: int) -> Controller:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
-        :param controller_id: Unique identifier for the controller to retrieve.
+        :param controller_id: ID of the controller.
         :raises NotImplementedError: always.
         """
         _ = controller_id  # unused
         raise NotImplementedError
 
     async def get_zones(self, controller: Controller) -> list[Zone]:
-        """Retrieves zones associated with the given controller.
+        """Gets the zones of a controller.
 
-        :param controller: Controller whose zones to fetch.
+        :param controller: Controller that has the zones.
         :rtype: list[Zone]
         """
         resp_json = await self._get("statusschedule.php", controller_id=controller.id)
         return [Zone.from_json(z) for z in resp_json["relays"]]
 
     async def get_zone(self, zone_id: int) -> Zone:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
-        :param zone_id: The zone's unique identifier.
+        :param zone_id: ID of the zone.
         :raises NotImplementedError: always.
         """
         _ = zone_id  # unused
@@ -109,12 +109,12 @@ class RestClient(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts a zone's run cycle.
+        """Starts a zone.
 
         :param zone: The zone to start.
-        :param mark_run_as_scheduled: Whether to mark the zone as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zone. If not
-            specified (or zero), will run for its default configured time.
+        :param mark_run_as_scheduled: Whether to record this run as a scheduled run.
+        :param custom_run_duration: Time to run the zone, in seconds. If this is
+            zero, the zone runs for its configured time.
         """
         _ = mark_run_as_scheduled  # unused.
         params = {
@@ -139,12 +139,12 @@ class RestClient(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts all zones attached to a controller.
+        """Starts all the zones of a controller.
 
-        :param controller: The controller whose zones to start.
-        :param mark_run_as_scheduled: Whether to mark the zones as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zones. If not
-            specified (or zero), will run for each zone's default configured time.
+        :param controller: The controller that has the zones.
+        :param mark_run_as_scheduled: Whether to record these runs as scheduled runs.
+        :param custom_run_duration: Time to run each zone, in seconds. If this is
+            zero, each zone runs for its configured time.
         """
         _ = mark_run_as_scheduled  # unused
         params = {
@@ -157,17 +157,17 @@ class RestClient(HydrawiseBase):
         await self._get("setzone.php", **params)
 
     async def stop_all_zones(self, controller: Controller) -> None:
-        """Stops all zones attached to a controller.
+        """Stops all the zones of a controller.
 
-        :param controller: The controller whose zones to stop.
+        :param controller: The controller that has the zones.
         """
         await self._get("setzone.php", action="stopall", controller_id=controller.id)
 
     async def suspend_zone(self, zone: Zone, until: datetime) -> None:
-        """Suspends a zone's schedule.
+        """Suspends the schedule of a zone.
 
         :param zone: The zone to suspend.
-        :param until: When the suspension should end.
+        :param until: Time when the suspension ends.
         """
         await self._get(
             "setzone.php",
@@ -178,17 +178,17 @@ class RestClient(HydrawiseBase):
         )
 
     async def resume_zone(self, zone: Zone) -> None:
-        """Resumes a zone's schedule.
+        """Resumes the schedule of a zone.
 
-        :param zone: The zone whose schedule to resume.
+        :param zone: The zone to resume.
         """
         await self._get("setzone.php", action="suspend", relay_id=zone.id, period_id=0)
 
     async def suspend_all_zones(self, controller: Controller, until: datetime) -> None:
-        """Suspends the schedule of all zones attached to a given controller.
+        """Suspends the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to suspend.
-        :param until: When the suspension should end.
+        :param controller: The controller that has the zones.
+        :param until: Time when the suspension ends.
         """
         await self._get(
             "setzone.php",
@@ -199,16 +199,16 @@ class RestClient(HydrawiseBase):
         )
 
     async def resume_all_zones(self, controller: Controller) -> None:
-        """Resumes the schedule of all zones attached to the given controller.
+        """Resumes the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to resume.
+        :param controller: The controller that has the zones.
         """
         await self._get(
             "setzone.php", action="suspendall", period_id=0, controller_id=controller.id
         )
 
     async def delete_zone_suspension(self, suspension: ZoneSuspension) -> None:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :param suspension: The suspension to delete.
         :raises NotImplementedError: always.
@@ -217,14 +217,14 @@ class RestClient(HydrawiseBase):
         raise NotImplementedError
 
     async def get_sensors(self, controller: Controller) -> list[Sensor]:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """
         raise NotImplementedError
 
     async def update_master_valve(self, controller: Controller, zone: Zone) -> None:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """
@@ -233,7 +233,7 @@ class RestClient(HydrawiseBase):
     async def get_water_flow_summary(
         self, controller: Controller, sensor: Sensor, start: datetime, end: datetime
     ) -> SensorFlowSummary:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """
@@ -242,7 +242,7 @@ class RestClient(HydrawiseBase):
     async def get_watering_report(
         self, controller: Controller, start: datetime, end: datetime
     ) -> list[WateringReportEntry]:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """
@@ -251,7 +251,7 @@ class RestClient(HydrawiseBase):
     async def get_water_use_summary(
         self, controller: Controller, start: datetime, end: datetime
     ) -> ControllerWaterUseSummary:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """
@@ -263,7 +263,7 @@ class RestClient(HydrawiseBase):
         program: StandardProgram,
         days: Iterable[DaysOfWeekEnum],
     ) -> None:
-        """Not supported by the Hydrawise v1 REST API.
+        """Not available in the Hydrawise v1 REST API.
 
         :raises NotImplementedError: always.
         """

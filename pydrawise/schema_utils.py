@@ -1,4 +1,4 @@
-"""Utilities for managing the GraphQL schema."""
+"""Functions that use the GraphQL schema."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from .schema import DSL_SCHEMA, _graphql_type_name, _WireType
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-#: Field metadata key: leave this field out of generated GraphQL selections.
+#: Field metadata key. A field with this key is not included in GraphQL queries.
 SKIP_FIELD_METADATA = "pydrawise_skip_field"
 
 
@@ -32,8 +32,8 @@ SKIP_FIELD_METADATA = "pydrawise_skip_field"
 def _adapter(cls: Any) -> TypeAdapter[Any]:
     """Returns a cached validator for the given type.
 
-    Building a TypeAdapter compiles a validator, which is far too expensive to
-    repeat on every API response.
+    It takes a long time to create a TypeAdapter, because pydantic must build a
+    validator. Thus, we do not create a new one for each API response.
 
     :meta private:
     """
@@ -41,7 +41,7 @@ def _adapter(cls: Any) -> TypeAdapter[Any]:
 
 
 def deserialize(cls: Any, payload: Any) -> Any:
-    """Deserializes a GraphQL JSON blob.
+    """Converts JSON data from a GraphQL response into Python objects.
 
     :meta private:
     """
@@ -52,10 +52,11 @@ _Field = namedtuple("_Field", ["name", "types"])
 
 
 def _wire_type(annotation: Any) -> Any | None:
-    """Returns the GraphQL type an annotation deserializes from, if it differs.
+    """Returns the GraphQL type of an annotation, if it is not the same as the Python type.
 
-    Looks through union wrappers: `ZoneStatus.suspended_until` is spelled
-    `_GqlDateTime | None`, but still selects the `DateTime` object's fields.
+    This function also examines the members of a union. For example, the type of
+    `ZoneStatus.suspended_until` is `_GqlDateTime | None`, but the query must
+    still select the fields of the `DateTime` object.
 
     :meta private:
     """
@@ -72,13 +73,13 @@ def _wire_type(annotation: Any) -> Any | None:
 def _fields(
     cls: DataclassInstance | type[DataclassInstance], skip: list[str]
 ) -> Iterator[_Field]:
-    """Returns _Field objects for every field on the given dataclass.
+    """Returns a _Field object for each field of the given dataclass.
 
     :meta private:
     """
     hints = get_type_hints(cls)
-    # The same hints with their Annotated metadata left on, which is where a
-    # field records the GraphQL type it deserializes from.
+    # These are the same type hints, but with their Annotated metadata. The
+    # metadata contains the GraphQL type of the field.
     annotated_hints = get_type_hints(cls, include_extras=True)
     for f in fields(cls):
         if f.name in skip:
@@ -94,29 +95,30 @@ def _fields(
         field_type = hints[f.name]
         origin = get_origin(field_type)
 
-        # `X | Y` and `Union[X, Y]` do not report the same origin: before
-        # Python 3.14 the former is types.UnionType and only the latter is
-        # typing.Union. Both spellings appear in schema.py, and matching only
-        # typing.Union silently emitted union fields with no sub-selection.
+        # `X | Y` and `Union[X, Y]` can have different origins. Before Python 3.14, the
+        # origin of `X | Y` is types.UnionType, and the origin of `Union[X, Y]` is
+        # typing.Union. schema.py uses both forms. If we examine only typing.Union, the
+        # query does not include the sub-fields of some union fields, and there is no
+        # error.
         if origin is Union or origin is UnionType:
-            # Drop None from Optional fields. Declaration order is kept so the
-            # inline fragments a union expands into -- and therefore the query
-            # text we send -- are stable across processes.
+            # Remove None from Optional fields. Keep the order of the types in the
+            # declaration. This order sets the order of the inline fragments, so the
+            # query text is always the same.
             field_types = [t for t in get_args(field_type) if t is not NoneType]
 
-            # Actual unions just yield the union.
+            # If this is a union of two or more types, yield all of them.
             if len(field_types) > 1:
                 yield _Field(f.name, field_types)
                 continue
 
-            # If we have only one type left after dropping None, this could
-            # still be a list. Perform the normal extraction routine.
+            # If only one type is left after we remove None, it can still be a list.
+            # Continue with the usual steps below.
             [field_type] = field_types
             origin = get_origin(field_type)
 
         if origin is list:
-            # Extract the contained type.
-            # We assume all list types are uniform.
+            # Get the type of the list items. We assume that all items have the same
+            # type.
             [field_type] = get_args(field_type)
 
         yield _Field(f.name, [field_type])
@@ -127,9 +129,10 @@ def _get_selectors_cached(
     cls: type[DataclassInstance],
     skip_fields: tuple[str, ...],
 ) -> tuple[DSLField, ...]:
-    """Cached implementation of get_selectors.
+    """Does the work of get_selectors, and caches the result.
 
-    Uses a tuple for skip_fields to allow LRU caching with hashable arguments.
+    skip_fields is a tuple because the LRU cache needs arguments that are
+    hashable.
 
     :meta private:
     """
@@ -145,7 +148,7 @@ def _get_selectors_cached(
             else:
                 ret.append(dsl_field)
         else:
-            # This is a Union; we must pass an inline fragment for each type.
+            # This is a union. Add an inline fragment for each type.
             sel_args = []
             for f_type in f.types:
                 if not is_dataclass(f_type):
@@ -163,7 +166,7 @@ def get_selectors(
     cls: DataclassInstance | type[DataclassInstance],
     skip_fields: list[str] | None = None,
 ) -> list[DSLField]:
-    """Constructs GraphQL selectors for the given dataclass.
+    """Makes the GraphQL selectors for the given dataclass.
 
     :meta private:
     """
@@ -172,10 +175,10 @@ def get_selectors(
 
 
 def parse_skip(skip: list[str] | None = None) -> tuple[list[str], dict[str, list[str]]]:
-    """Converts a flat list of skip fields into (skip_now, skip_later).
+    """Divides a list of fields to skip into (skip_now, skip_later).
 
-    skip_now is a list of fields in the current scope to skip.
-    skip_later is a list of descendant fields to skip.
+    skip_now is the list of fields to skip at the current level. skip_later is
+    the list of fields to skip at lower levels.
 
     :meta private:
     """

@@ -4,8 +4,8 @@
     options:
       show_root_heading: true
       filters:
-        # Throttler is part of the public API -- it's the type of HybridClient's
-        # gql_throttle/rest_throttle arguments -- so it stays documented.
+        # Keep Throttler in the docs, because it is part of the public API. It is the
+        # type of the gql_throttle and rest_throttle arguments of HybridClient.
         - "!^_"
         - "!^throttle$"
         - "!^P$"

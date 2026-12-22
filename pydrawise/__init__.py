@@ -1,4 +1,4 @@
-"""API for interacting with Hydrawise sprinkler controllers."""
+"""Python API for Hydrawise sprinkler controllers."""
 
 from .auth import Auth
 from .base import HydrawiseBase

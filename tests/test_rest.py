@@ -133,7 +133,7 @@ async def test_get_zones(
         assert zones[2].scheduled_runs.next_run is None
         assert zones[2].status.suspended_until == datetime.max
 
-        # Zone G: type=110 (suspended) with non-sentinel time value
+        # Zone G: type=110 (suspended), but the time is not the special value.
         assert zones[6].name == "Zone G"
         assert zones[6].number.value == 7
         assert zones[6].scheduled_runs.current_run is None
@@ -310,10 +310,10 @@ async def test_resume_all_zones(
 
 
 async def test_unsupported_methods(rest_auth: RestAuth) -> None:
-    """Methods the v1 REST API cannot represent must raise NotImplementedError.
+    """Methods that the v1 REST API cannot do must raise NotImplementedError.
 
-    These are part of the HydrawiseBase interface, so they exist on RestClient
-    only to fail loudly rather than silently returning something wrong.
+    RestClient has these methods only because they are in the HydrawiseBase
+    interface. They must raise an error, and not return an incorrect result.
     """
     client = rest.RestClient(rest_auth)
     controller = Controller(id=1111)
@@ -344,7 +344,7 @@ async def test_unsupported_methods(rest_auth: RestAuth) -> None:
 async def test_start_zone_with_custom_duration(
     rest_auth: RestAuth, mock_server, request_spy, success_status: dict
 ) -> None:
-    """A positive custom_run_duration is sent as the `custom` param."""
+    """If custom_run_duration is more than zero, the request has a `custom` parameter."""
     client = rest.RestClient(rest_auth)
     mock_server.add("GET", "/api/v1/setzone.php", status=200, payload=success_status)
     zone = mock.create_autospec(Zone)
@@ -363,7 +363,7 @@ async def test_start_zone_with_custom_duration(
 async def test_start_all_zones_with_custom_duration(
     rest_auth: RestAuth, mock_server, request_spy, success_status: dict
 ) -> None:
-    """A positive custom_run_duration is sent as the `custom` param."""
+    """If custom_run_duration is more than zero, the request has a `custom` parameter."""
     client = rest.RestClient(rest_auth)
     mock_server.add("GET", "/api/v1/setzone.php", status=200, payload=success_status)
     await client.start_all_zones(Controller(id=1111), custom_run_duration=600)
@@ -380,7 +380,7 @@ async def test_start_all_zones_with_custom_duration(
 async def test_get_controllers_without_zones(
     rest_auth: RestAuth, mock_server, request_spy, customer_details: dict
 ) -> None:
-    """fetch_zones=False skips the per-controller statusschedule.php calls."""
+    """With fetch_zones=False, there are no statusschedule.php calls."""
     client = rest.RestClient(rest_auth)
     mock_server.add(
         "GET", "/api/v1/customerdetails.php", status=200, payload=customer_details
@@ -388,6 +388,6 @@ async def test_get_controllers_without_zones(
     controllers = await client.get_controllers(fetch_zones=False)
     assert [c.id for c in controllers] == [9876, 63507]
     assert all(c.zones == [] for c in controllers)
-    # Only the customerdetails call; no zone fetches.
+    # There is only the customerdetails call. There are no zone requests.
     assert len(request_spy) == 1
     assert request_spy[0].args[1].endswith("/api/v1/customerdetails.php")

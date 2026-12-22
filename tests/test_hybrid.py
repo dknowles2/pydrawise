@@ -53,7 +53,7 @@ def test_throttler():
         throttle.tokens_per_epoch = 2
         assert throttle.check()
 
-        # Advancing time resets the throttler, allowing 2 tokens again
+        # When the time moves forward, the throttler resets and permits 2 tokens again.
         frozen_time.tick(timedelta(seconds=61))
         assert throttle.check(2)
 
@@ -147,9 +147,8 @@ async def test_get_controllers(
         mock_gql_client.get_controllers.assert_not_awaited()
         hybrid_auth.get.assert_not_awaited()
 
-        # After 1 minute, we can query the REST API again.
-        # But it thinks we're polling too fast and tells us to back off.
-        # Make sure that we listen.
+        # After 1 minute, we can query the REST API again. But the API tells us to poll
+        # less frequently. Make sure that we obey.
         frozen_time.tick(timedelta(seconds=61))
         hybrid_auth.get.reset_mock()
         status_schedule["nextpoll"] = 120
@@ -165,13 +164,13 @@ async def test_get_controllers(
         hybrid_auth.get.assert_awaited_once_with(
             "statusschedule.php", controller_id=controller.id
         )
-        # Now we have to return cached data until the throttler resets.
+        # Now we must return cached data until the throttler resets.
         hybrid_auth.get.reset_mock()
         assert await api.get_controllers() == [controller2]
         mock_gql_client.get_controllers.assert_not_awaited()
         hybrid_auth.get.assert_not_awaited()
 
-        # Allow the throttler to refresh. Now we can make more calls.
+        # Let the throttler reset. Now we can make more calls.
         frozen_time.tick(timedelta(seconds=121))
         hybrid_auth.get.reset_mock()
         assert await api.get_controllers() == [controller2]
@@ -253,35 +252,33 @@ async def test_get_zones_preserves_gql_suspension_across_rest_fallback(
 ):
     """Regression test for #493.
 
-    A zone suspended via the GraphQL API (with a specific end date, as opposed
-    to a permanent suspension) must stay suspended across a REST-fallback poll
-    that reports it as having a normal upcoming next run -- the REST API has
-    no way to represent a dated suspension, so it cannot be used to conclude
-    the zone is unsuspended.
+    If the GraphQL API reports a suspension with an end date, the zone must stay
+    suspended after a REST poll. In this case, the REST API reports a normal
+    next run, because it cannot show a suspension with an end date. Thus, REST
+    data cannot show that a zone is not suspended.
     """
     with freeze_time(FROZEN_TIME):
         suspended_until = zone.status.suspended_until
         assert suspended_until is not None
         assert suspended_until != datetime.max
 
-        # First and second fetches query the GraphQL API and report the zone
-        # as suspended until a specific date.
+        # The first and second fetches query the GraphQL API. They report that the zone
+        # is suspended until a specified date.
         mock_gql_client.get_zones.return_value = [deepcopy(zone)]
         assert await api.get_zones(controller) == [zone]
         mock_gql_client.get_zones.reset_mock()
         assert await api.get_zones(controller) == [zone]
 
-        # Third fetch: GraphQL is throttled, so we fall back to REST. Zone A's
-        # entry in the REST payload (relay_id 0x10A, matching `zone`) reports
-        # a normal scheduled next run, with no information about the
-        # GraphQL-managed suspension.
+        # Third fetch: no GraphQL tokens are left, so we use REST. The REST data for
+        # Zone A (relay_id 0x10A, the same as `zone`) shows a normal next run. It does
+        # not show the suspension from the GraphQL API.
         mock_gql_client.get_zones.reset_mock()
         status_schedule["relays"] = [status_schedule["relays"][0]]
         hybrid_auth.get.return_value = status_schedule
         [zone2] = await api.get_zones(controller)
         mock_gql_client.get_zones.assert_not_awaited()
 
-        # The suspension must survive the REST poll instead of being wiped.
+        # The REST poll must not remove the suspension.
         assert zone2.status.suspended_until == suspended_until
 
 
@@ -290,25 +287,25 @@ async def test_get_zones_rain_sensor_hold_does_not_falsely_suspend(
 ):
     """Regression test for #176404.
 
-    A zone GraphQL reports as active (not suspended) must stay active across
-    a REST-fallback poll, even when the REST payload sends the same 'not
-    scheduled to run' sentinel it uses for suspended zones -- e.g. because a
-    physical rain sensor is holding the zone's next run off. Treating that
-    sentinel as authoritative previously caused Home Assistant's automatic
-    watering switch to flap between on and off while the rain sensor was wet.
+    If GraphQL reports that a zone is active, the zone must stay active after a
+    REST poll. This is also true when the REST API sends the special value that
+    it uses for suspended zones. The API sends the same value when a rain sensor
+    stops the zone. Before, we always believed this value. Thus, the automatic
+    watering switch in Home Assistant changed between on and off while the rain
+    sensor was wet.
     """
     zone.status = ZoneStatus(suspended_until=None)
     with freeze_time(FROZEN_TIME):
-        # First and second fetches query the GraphQL API and confirm the zone
-        # is active.
+        # The first and second fetches query the GraphQL API. They show that the zone is
+        # active.
         mock_gql_client.get_zones.return_value = [deepcopy(zone)]
         assert await api.get_zones(controller) == [zone]
         mock_gql_client.get_zones.reset_mock()
         assert await api.get_zones(controller) == [zone]
 
-        # Third fetch: GraphQL is throttled, so we fall back to REST. A rain
-        # sensor is holding the zone off, which the REST API reports using
-        # the same sentinel as a real suspension.
+        # Third fetch: no GraphQL tokens are left, so we use REST. A rain sensor stops
+        # the zone, and the REST API reports this with the same special value as a real
+        # suspension.
         mock_gql_client.get_zones.reset_mock()
         status_schedule["relays"] = [status_schedule["relays"][0]]
         status_schedule["relays"][0]["time"] = 1576800000
@@ -316,7 +313,7 @@ async def test_get_zones_rain_sensor_hold_does_not_falsely_suspend(
         [zone2] = await api.get_zones(controller)
         mock_gql_client.get_zones.assert_not_awaited()
 
-        # The zone must not be falsely reported as suspended.
+        # The zone must not show as suspended.
         assert zone2.status.suspended_until is None
 
 
@@ -327,7 +324,7 @@ async def test_get_user_get_zones(
         [controller] = user.controllers
         controller.zones = []
 
-        # Fetch the user twice without zones to deplete tokens.
+        # Fetch the user twice without zones, to use all the tokens.
         mock_gql_client.get_user.return_value = deepcopy(user)
         assert await api.get_user(fetch_zones=False) == user
         assert await api.get_user(fetch_zones=False) == user
@@ -335,7 +332,7 @@ async def test_get_user_get_zones(
             [call(fetch_zones=False), call(fetch_zones=False)]
         )
 
-        # Fetching zones should fall back to REST and still return zones.
+        # A fetch with zones should use REST and still return zones.
         mock_gql_client.get_user.reset_mock()
         status_schedule["relays"] = [status_schedule["relays"][0]]
         status_schedule["relays"][0]["time"] = 1576800000
@@ -393,7 +390,7 @@ async def test_get_sensors(api, hybrid_auth, mock_gql_client, controller, rain_s
 async def test_get_zones_secondary_controller_rest_error(
     api, hybrid_auth, mock_gql_client, controller_json, zone, status_schedule
 ):
-    """NotAuthorizedError on a secondary controller is suppressed if the primary succeeds."""
+    """If the primary controller is successful, we ignore the error of a secondary controller."""
     secondary_json = {
         **controller_json,
         "id": controller_json["id"] + 1,
@@ -403,7 +400,8 @@ async def test_get_zones_secondary_controller_rest_error(
     secondary = deserialize(Controller, secondary_json)
 
     with freeze_time(FROZEN_TIME):
-        # Deplete GQL tokens with two fetches so the third falls back to REST.
+        # Use all the GraphQL tokens with two fetches, so that the third fetch uses
+        # REST.
         mock_gql_client.get_controllers.return_value = [
             deepcopy(primary),
             deepcopy(secondary),
@@ -411,7 +409,8 @@ async def test_get_zones_secondary_controller_rest_error(
         await api.get_controllers()
         await api.get_controllers()
 
-        # Third fetch: primary succeeds via REST, secondary raises NotAuthorizedError.
+        # Third fetch: REST works for the primary controller. The secondary controller
+        # raises NotAuthorizedError.
         hybrid_auth.get.side_effect = lambda path, **kw: (
             status_schedule
             if kw.get("controller_id") == primary.id
@@ -424,7 +423,7 @@ async def test_get_zones_secondary_controller_rest_error(
 async def test_get_zones_all_controllers_rest_error(
     api, hybrid_auth, mock_gql_client, controller, zone, status_schedule
 ):
-    """NotAuthorizedError propagates when every controller fails the REST call."""
+    """If the REST call fails for all controllers, the client raises NotAuthorizedError."""
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_controllers.return_value = [deepcopy(controller)]
         await api.get_controllers()
@@ -438,12 +437,13 @@ async def test_get_zones_all_controllers_rest_error(
 async def test_get_zones_single_controller_403_is_api_error(
     api, hybrid_auth, mock_gql_client, controller, zone, status_schedule
 ):
-    """A 403 on the only controller stays an APIError; it must not look like bad credentials.
+    """A 403 for the only controller must raise APIError, not a credential error.
 
-    Regression test for home-assistant/core#192025: `_rest_ok` can never hold a
-    controller outside a single-controller batch, so this error always
-    propagates. Raising NotAuthorizedError here made Home Assistant start a
-    reauthentication flow for credentials that were still valid.
+    Regression test for home-assistant/core#192025. If there is only one
+    controller, `_rest_ok` cannot contain a different controller. Thus, the
+    client always raises this error. When it was a NotAuthorizedError, Home
+    Assistant asked the user to log in again, but the credentials were still
+    valid.
     """
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_controllers.return_value = [deepcopy(controller)]
@@ -454,7 +454,7 @@ async def test_get_zones_single_controller_403_is_api_error(
         with pytest.raises(APIError):
             await api.get_controllers()
 
-        # The next poll succeeds without any credential change.
+        # The next poll is successful with the same credentials.
         hybrid_auth.get.side_effect = None
         hybrid_auth.get.return_value = status_schedule
         [polled] = await api.get_controllers()
@@ -545,19 +545,19 @@ async def test_get_water_use_summary(api, mock_gql_client, controller):
 async def test_throttle_cache_is_per_instance(
     hybrid_auth, mock_gql_client, zone
 ) -> None:
-    """Two HybridClients must not share @throttle's cached results.
+    """Two HybridClients must not share the results that @throttle caches.
 
-    The decorator runs once per method at class-definition time, so a cache
-    held in its closure would be shared by every client in the process: a
-    throttled client would then serve another client's data instead of
-    raising ThrottledError.
+    Python applies the decorator once for each method, when it defines the
+    class. If the cache were in the closure, all the clients in the process
+    would share it. A client with no tokens would then return the data of a
+    different client, and would not raise ThrottledError.
     """
 
     def make_client() -> HybridClient:
         return HybridClient(
             hybrid_auth,
             gql_client=mock_gql_client,
-            # One token, so the second call on a client is always throttled.
+            # There is one token, so the second call on a client never has a token.
             gql_throttle=Throttler(
                 epoch_interval=timedelta(minutes=30), tokens_per_epoch=1
             ),
@@ -571,19 +571,19 @@ async def test_throttle_cache_is_per_instance(
         mock_gql_client.get_zone.return_value = deepcopy(zone)
         assert await first.get_zone(zone.id) == zone
 
-        # First client is now out of budget and serves its own cached result.
+        # The first client has no tokens left, and returns its own cached result.
         mock_gql_client.get_zone.reset_mock()
         assert await first.get_zone(zone.id) == zone
         mock_gql_client.get_zone.assert_not_awaited()
 
-        # A second client starts with its own budget and its own empty cache.
+        # A second client has its own tokens and its own empty cache.
         second = make_client()
         mock_gql_client.get_zone.reset_mock()
         assert await second.get_zone(zone.id) == zone
         mock_gql_client.get_zone.assert_awaited_once_with(zone.id)
 
-        # Once out of budget with nothing cached of its own, a third client
-        # must raise rather than borrow the others' results.
+        # When a third client has no tokens and no cached results, it must raise an
+        # error. It must not use the results of the other clients.
         third = make_client()
         third._gql_throttle.mark()
         mock_gql_client.get_zone.reset_mock()
@@ -593,10 +593,10 @@ async def test_throttle_cache_is_per_instance(
 
 
 def test_default_throttles_and_gql_client(hybrid_auth):
-    """The documented defaults apply when no throttlers or client are supplied.
+    """The client uses the documented defaults if the caller gives no throttlers and no client.
 
-    Every other test injects these, so nothing exercised the constructor's
-    own defaults -- which are what real callers get.
+    All the other tests supply these objects. Only this test examines the
+    defaults that most callers use.
     """
     client = HybridClient(hybrid_auth)
 
@@ -605,7 +605,7 @@ def test_default_throttles_and_gql_client(hybrid_auth):
     assert client._rest_throttle.epoch_interval == timedelta(minutes=1)
     assert client._rest_throttle.tokens_per_epoch == 2
 
-    # A GraphQL client is built from the same auth object.
+    # The client creates a GraphQL client from the same auth object.
     assert isinstance(client._gql_client, Hydrawise)
     assert client._gql_client._auth is hybrid_auth
 
@@ -613,10 +613,10 @@ def test_default_throttles_and_gql_client(hybrid_auth):
 async def test_get_user_throttled_without_zones_does_not_poll_rest(
     api, hybrid_auth, mock_gql_client, user
 ):
-    """fetch_zones=False has nothing REST can refresh, so it must not spend a token."""
+    """With fetch_zones=False, REST has nothing to update, so the call must not use a token."""
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_user.return_value = deepcopy(user)
-        # Exhaust the GraphQL budget (the fixture allows 2 tokens).
+        # Use all the GraphQL tokens (the fixture permits 2).
         await api.get_user(fetch_zones=False)
         await api.get_user(fetch_zones=False)
         mock_gql_client.get_user.reset_mock()
@@ -630,7 +630,7 @@ async def test_get_user_throttled_without_zones_does_not_poll_rest(
 async def test_get_controllers_throttled_without_zones_does_not_poll_rest(
     api, hybrid_auth, mock_gql_client, controller
 ):
-    """Same as get_user: no zones requested means no REST refresh to make."""
+    """As with get_user, if the caller asks for no zones, there is no REST update."""
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_controllers.return_value = [deepcopy(controller)]
         await api.get_controllers(fetch_zones=False)
@@ -644,13 +644,13 @@ async def test_get_controllers_throttled_without_zones_does_not_poll_rest(
 
 
 async def test_update_master_valve(api, mock_gql_client, controller, zone):
-    """Always delegates to the GraphQL API; the REST API can't set a master valve."""
+    """Always uses the GraphQL API, because the REST API cannot set a master valve."""
     await api.update_master_valve(controller, zone)
     mock_gql_client.update_master_valve.assert_awaited_once_with(controller, zone)
 
 
 async def test_set_standard_program_days(api, mock_gql_client, controller):
-    """Always delegates to the GraphQL API; the REST API can't update programs."""
+    """Always uses the GraphQL API, because the REST API cannot change programs."""
     from pydrawise.schema import DaysOfWeekEnum, StandardProgram
 
     program = StandardProgram(id=42, standard_program_day_pattern="dow")
@@ -686,18 +686,19 @@ async def test_update_zones_suppresses_rest_error_if_rest_ok(api, mock_gql_clien
 
     api._auth.get.side_effect = mock_get
 
-    # 1. Update zones on C1 successfully. This populates `_rest_ok`.
+    # 1. Update the zones on C1. This is successful and adds C1 to `_rest_ok`.
     await api._update_zones(api._controllers[11])
     assert 11 in api._rest_ok
 
-    # 2. Update zones on C2 alone. This hits 403, but is suppressed.
+    # 2. Update only the zones on C2. This gets a 403, but the client ignores
+    # it.
     await api._update_zones(api._controllers[12])
 
 
 async def test_get_user_api_error_keeps_cache_and_budget(
     api, hybrid_auth, mock_gql_client, user
 ):
-    """A failed GraphQL fetch propagates without clobbering the cached user or spending a token."""
+    """If a GraphQL fetch fails, the client raises the error, keeps the cached user and uses no token."""
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_user.return_value = deepcopy(user)
         assert await api.get_user(fetch_zones=False) == user
@@ -707,7 +708,7 @@ async def test_get_user_api_error_keeps_cache_and_budget(
             await api.get_user(fetch_zones=False)
         assert api._user == user
 
-        # The failed call didn't consume the second (and last) GraphQL token.
+        # The failed call did not use the second (and last) GraphQL token.
         mock_gql_client.get_user.side_effect = None
         mock_gql_client.get_user.reset_mock()
         assert await api.get_user(fetch_zones=False) == user
@@ -717,7 +718,7 @@ async def test_get_user_api_error_keeps_cache_and_budget(
 async def test_throttled_method_api_error_keeps_cache_and_budget(
     api, mock_gql_client, controller
 ):
-    """Same guarantee for methods behind the @throttle decorator."""
+    """The same is true for methods that use the @throttle decorator."""
     with freeze_time(FROZEN_TIME):
         mock_gql_client.get_sensors.return_value = []
         assert await api.get_sensors(controller) == []

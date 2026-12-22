@@ -1,4 +1,4 @@
-"""Base class for the Hydrawise client API."""
+"""Base classes for the Hydrawise clients."""
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Iterable
@@ -22,22 +22,22 @@ from .schema import (
 
 
 class BaseAuth(ABC):
-    """Base class for Authentication objects."""
+    """Base class for authentication objects."""
 
     _session: aiohttp.ClientSession | None = None
 
     @property
     def session(self) -> aiohttp.ClientSession | None:
-        """The caller-supplied session, or None if this object owns its sessions."""
+        """The session from the caller, or None if this object makes its own sessions."""
         return self._session
 
     @asynccontextmanager
     async def _client_session(self) -> AsyncIterator[aiohttp.ClientSession]:
-        """Yields a session to use for a single request.
+        """Yields a session to use for one request.
 
-        When the caller supplied a session, it is yielded as-is: the caller owns
-        it and it is not closed here. Otherwise an ephemeral session is created
-        and closed around the request.
+        If the caller supplied a session, this method yields that session and does not
+        close it. The caller must close it. If not, this method creates a new session
+        and closes it after the request.
         """
         if self._session is not None:
             yield self._session
@@ -47,20 +47,21 @@ class BaseAuth(ABC):
 
     @abstractmethod
     async def check(self) -> bool:
-        """Validates that the credentials are valid.
+        """Checks that the credentials are valid.
 
-        Returns True on success, otherwise should raise NotAuthorizedError.
+        Returns True if they are valid. If they are not valid, this method must raise
+        NotAuthorizedError.
         """
 
 
 class HydrawiseBase(ABC):
-    """Base class for Hydrawise client APIs."""
+    """Base class for all the Hydrawise clients."""
 
     @abstractmethod
     async def get_user(self, fetch_zones: bool = True) -> User:
-        """Retrieves the currently authenticated user.
+        """Gets the authenticated user.
 
-        :param fetch_zones: When True, also fetch zones.
+        :param fetch_zones: Whether to include zones in the response.
         :rtype: User
         """
 
@@ -68,7 +69,7 @@ class HydrawiseBase(ABC):
     async def get_controllers(
         self, fetch_zones: bool = True, fetch_sensors: bool = True
     ) -> list[Controller]:
-        """Retrieves all controllers associated with the currently authenticated user.
+        """Gets all the controllers in the user's account.
 
         :param fetch_zones: Whether to include zones in the response.
         :param fetch_sensors: Whether to include sensors in the response.
@@ -77,25 +78,25 @@ class HydrawiseBase(ABC):
 
     @abstractmethod
     async def get_controller(self, controller_id: int) -> Controller:
-        """Retrieves a single controller by its unique identifier.
+        """Gets one controller by its ID.
 
-        :param controller_id: Unique identifier for the controller to retrieve.
+        :param controller_id: ID of the controller.
         :rtype: Controller
         """
 
     @abstractmethod
     async def get_zones(self, controller: Controller) -> list[Zone]:
-        """Retrieves zones associated with the given controller.
+        """Gets the zones of a controller.
 
-        :param controller: Controller whose zones to fetch.
+        :param controller: Controller that has the zones.
         :rtype: list[Zone]
         """
 
     @abstractmethod
     async def get_zone(self, zone_id: int) -> Zone:
-        """Retrieves a zone by its unique identifier.
+        """Gets one zone by its ID.
 
-        :param zone_id: The zone's unique identifier.
+        :param zone_id: ID of the zone.
         :rtype: Zone
         """
 
@@ -106,12 +107,12 @@ class HydrawiseBase(ABC):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts a zone's run cycle.
+        """Starts a zone.
 
         :param zone: The zone to start.
-        :param mark_run_as_scheduled: Whether to mark the zone as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zone. If not
-            specified (or zero), will run for its default configured time.
+        :param mark_run_as_scheduled: Whether to record this run as a scheduled run.
+        :param custom_run_duration: Time to run the zone, in seconds. If this is
+            zero, the zone runs for its configured time.
         """
 
     @abstractmethod
@@ -128,84 +129,84 @@ class HydrawiseBase(ABC):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts all zones attached to a controller.
+        """Starts all the zones of a controller.
 
-        :param controller: The controller whose zones to start.
-        :param mark_run_as_scheduled: Whether to mark the zones as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zones. If not
-            specified (or zero), will run for each zone's default configured time.
+        :param controller: The controller that has the zones.
+        :param mark_run_as_scheduled: Whether to record these runs as scheduled runs.
+        :param custom_run_duration: Time to run each zone, in seconds. If this is
+            zero, each zone runs for its configured time.
         """
 
     @abstractmethod
     async def stop_all_zones(self, controller: Controller) -> None:
-        """Stops all zones attached to a controller.
+        """Stops all the zones of a controller.
 
-        :param controller: The controller whose zones to stop.
+        :param controller: The controller that has the zones.
         """
 
     @abstractmethod
     async def suspend_zone(self, zone: Zone, until: datetime) -> None:
-        """Suspends a zone's schedule.
+        """Suspends the schedule of a zone.
 
         :param zone: The zone to suspend.
-        :param until: When the suspension should end.
+        :param until: Time when the suspension ends.
         """
 
     @abstractmethod
     async def resume_zone(self, zone: Zone) -> None:
-        """Resumes a zone's schedule.
+        """Resumes the schedule of a zone.
 
-        :param zone: The zone whose schedule to resume.
+        :param zone: The zone to resume.
         """
 
     @abstractmethod
     async def suspend_all_zones(self, controller: Controller, until: datetime) -> None:
-        """Suspends the schedule of all zones attached to a given controller.
+        """Suspends the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to suspend.
-        :param until: When the suspension should end.
+        :param controller: The controller that has the zones.
+        :param until: Time when the suspension ends.
         """
 
     @abstractmethod
     async def resume_all_zones(self, controller: Controller) -> None:
-        """Resumes the schedule of all zones attached to the given controller.
+        """Resumes the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to resume.
+        :param controller: The controller that has the zones.
         """
 
     @abstractmethod
     async def delete_zone_suspension(self, suspension: ZoneSuspension) -> None:
-        """Removes a specific zone suspension.
+        """Deletes one suspension of a zone.
 
-        Useful when there are multiple suspensions for a zone in effect.
+        Use this method when a zone has more than one suspension.
 
         :param suspension: The suspension to delete.
         """
 
     @abstractmethod
     async def get_sensors(self, controller: Controller) -> list[Sensor]:
-        """Retrieves sensors associated with the given controller.
+        """Gets the sensors of a controller.
 
-        :param controller: Controller whose sensors to fetch.
+        :param controller: Controller that has the sensors.
         :rtype: list[Sensor]
         """
 
     @abstractmethod
     async def update_master_valve(self, controller: Controller, zone: Zone) -> None:
-        """Updates the controller's master valve.
+        """Sets the master valve of a controller.
 
-        :param controller: Controller whose master valve to update.
-        :param zone: Zone to use as the controller's master valve.
+        :param controller: Controller to change.
+        :param zone: Zone to use as the master valve.
         """
 
     @abstractmethod
     async def get_water_flow_summary(
         self, controller: Controller, sensor: Sensor, start: datetime, end: datetime
     ) -> SensorFlowSummary:
-        """Retrieves the water flow summary for a given sensor.
+        """Gets the water flow summary of a sensor.
 
-        :param controller: Controller that controls the sensor.
-        :param sensor: Sensor for which a water flow summary is fetched.
+        :param controller: Controller that has the sensor.
+        :param sensor: Flow sensor to get the summary for.
         :param start: Start time.
         :param end: End time.
         :rtype: SensorFlowSummary
@@ -215,9 +216,9 @@ class HydrawiseBase(ABC):
     async def get_watering_report(
         self, controller: Controller, start: datetime, end: datetime
     ) -> list[WateringReportEntry]:
-        """Retrieves a watering report for the given controller and time period.
+        """Gets the watering report of a controller for a time period.
 
-        :param controller: The controller whose watering report to generate.
+        :param controller: The controller to get the report for.
         :param start: Start time.
         :param end: End time."""
 
@@ -225,10 +226,10 @@ class HydrawiseBase(ABC):
     async def get_water_use_summary(
         self, controller: Controller, start: datetime, end: datetime
     ) -> ControllerWaterUseSummary:
-        """Calculate the water use for the given controller and time period.
+        """Calculates the water use of a controller for a time period.
 
-        :param controller: The controller whose water use to report.
-        :param start: Start time
+        :param controller: The controller to calculate the water use for.
+        :param start: Start time.
         :param end: End time."""
 
     @abstractmethod
@@ -238,14 +239,14 @@ class HydrawiseBase(ABC):
         program: StandardProgram,
         days: Iterable[DaysOfWeekEnum],
     ) -> None:
-        """Updates the run days of a standard watering program.
+        """Sets the days on which a standard watering program runs.
 
-        Only programs using the day-of-week (``"dow"``) day pattern are supported.
+        The program must use the day-of-week (``"dow"``) day pattern.
 
-        :param controller: The controller that owns the program.
-        :param program: The standard program to update.
-        :param days: Weekdays on which the program should run. Pass an empty
-            iterable to disable all days.
-        :raises ValueError: If the program is not found, does not use the
-            ``"dow"`` day pattern, or an invalid day is provided.
+        :param controller: The controller that has the program.
+        :param program: The standard program to change.
+        :param days: Days of the week on which the program runs. If this is
+            empty, the program does not run on any day.
+        :raises ValueError: If the program does not exist, if it does not use the
+            ``"dow"`` day pattern, or if a day is not valid.
         """
