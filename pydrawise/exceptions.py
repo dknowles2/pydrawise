@@ -6,16 +6,17 @@ class Error(Exception):
 
 
 class NotAuthenticatedError(Error):
-    """Raised when a request is made to an unauthenticated object."""
+    """Raised when an object makes a request before it is authenticated."""
 
 
 class NotAuthorizedError(Error):
-    """Raised when invalid credentials are used.
+    """Raised when the credentials are not valid.
 
-    This is deliberately narrow, because callers tend to react to it by
-    re-prompting the user for credentials. The REST v1 API in particular
-    answers HTTP 403 for transient refusals and for per-controller conditions
-    that have nothing to do with the API key, so those raise `APIError`.
+    pydrawise raises this error only when the API rejects the credentials.
+    Callers usually ask the user for new credentials when they get this error.
+    The REST v1 API also returns HTTP 403 for temporary failures, and for
+    problems with one controller. These failures are not related to the API key,
+    so they raise `APIError`.
     """
 
 
@@ -26,21 +27,21 @@ class NotInitializedError(Error):
 class APIError(Error):
     """Raised when a request to the Hydrawise API fails.
 
-    This covers usually-transient failures such as network errors, timeouts,
-    server errors, GraphQL error responses, and HTTP errors from the REST v1
-    API that don't mean the API key was rejected. Callers should retry rather
-    than treat it as a credential problem. The underlying exception is
-    available as ``__cause__``.
+    Examples are network errors, timeouts, server errors and GraphQL error
+    responses. HTTP errors from the REST v1 API are also included, unless they
+    show that the API key was rejected. These failures are usually temporary.
+    Try the request again, and do not ask the user for new credentials. The
+    original exception is in ``__cause__``.
     """
 
 
 class MutationError(Error):
-    """Raised when there is an error performing a mutation."""
+    """Raised when a mutation fails."""
 
 
 class UnknownError(Error):
-    """Raised when an unknown problem occurs."""
+    """Raised when an unknown error occurs."""
 
 
 class ThrottledError(Error):
-    """Raised when a request has been throttled."""
+    """Raised when a request is blocked by a rate limit."""

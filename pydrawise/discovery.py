@@ -1,25 +1,29 @@
-"""Helpers for identifying Hydrawise controllers found on a local network.
+"""Functions that identify Hydrawise controllers on a local network.
 
-Hydrawise controllers have no local API: they talk only to Hydrawise's cloud
-service, and every TCP port on them is closed. There is therefore nothing to
-discover *from* a controller directly. What a controller does leak is its
-identity, through the DHCP request it makes when it joins a network:
+A Hydrawise controller has no local API. It communicates only with the Hydrawise
+cloud service, and all of its TCP ports are closed. Thus, you cannot get data
+directly from a controller on the network. But a controller sends a DHCP request
+when it joins a network, and this request helps to identify it:
 
-* It requests a hostname of the form ``hydrawise-<last two MAC bytes>``,
-  e.g. ``hydrawise-6090`` for a controller whose MAC ends in ``60:90``.
-* Its MAC sits in the ``60:8A:10`` OUI, which belongs to Microchip Technology
-  (the vendor of the controller's WiFi module, not of the controller).
-* Its serial number -- the only hardware identifier the Hydrawise API
-  exposes -- ends in the last four bytes of its MAC. One observed controller
-  had MAC ``60:8a:10:b3:60:90`` and serial number ``0310b36090``; the leading
-  ``03`` is presumed to be a model or product code.
+* The controller requests a hostname of the form ``hydrawise-<last two MAC
+  bytes>``. For example, if the MAC address ends in ``60:90``, the hostname is
+  ``hydrawise-6090``.
+* The MAC address starts with the OUI ``60:8A:10``. This OUI belongs to
+  Microchip Technology, which makes the WiFi module in the controller. Microchip
+  Technology does not make the controller.
+* The serial number ends with the last four bytes of the MAC address. The serial
+  number is the only hardware identifier that the Hydrawise API gives. We
+  examined one controller with the MAC address ``60:8a:10:b3:60:90`` and the
+  serial number ``0310b36090``. We think that the ``03`` at the start is a model
+  or product code.
 
-That is enough for a passive DHCP watcher (such as Home Assistant's) to spot a
-controller joining the network and tie it back to a controller in the user's
-Hydrawise account, without probing anything. The functions here deliberately
-match on the trailing bytes shared by the MAC and the serial number rather than
-reconstructing one from the other, so they don't depend on the ``03`` prefix or
-on the OUI staying the same across hardware revisions.
+A program that monitors DHCP requests, such as Home Assistant, can use this
+data. It can detect a controller when the controller joins the network. It can
+then find the same controller in the user's Hydrawise account. It does not have
+to send data to the controller. The functions in this module compare only the
+last bytes, which are the same in the MAC address and the serial number. They do
+not calculate one value from the other. Thus, they continue to work if a new
+hardware version has a different OUI or does not use the ``03`` prefix.
 """
 
 import logging
@@ -30,36 +34,35 @@ from .schema import Controller
 
 _LOGGER = logging.getLogger("pydrawise")
 
-#: Pattern matching the DHCP hostname a controller requests, in the glob syntax
-#: used by Home Assistant's ``dhcp`` manifest key.
+#: Pattern for the DHCP hostname that a controller requests. It uses the glob
+#: syntax of the ``dhcp`` key in a Home Assistant manifest.
 DHCP_HOSTNAME_PATTERN = "hydrawise-*"
 
-#: Organizationally Unique Identifier of a controller's MAC address, lowercase
-#: and without separators. Registered to Microchip Technology, which supplies
-#: the WiFi module, so this is shared with unrelated devices and is only useful
-#: alongside
+#: Organizationally Unique Identifier (OUI) of a controller's MAC address, in
+#: lowercase and without separators. It belongs to Microchip Technology, which
+#: makes the WiFi module. Other types of device have the same OUI, so use it
+#: only together with
 #: [DHCP_HOSTNAME_PATTERN][pydrawise.discovery.DHCP_HOSTNAME_PATTERN].
 MAC_OUI = "608a10"
 
 _HOSTNAME_RE = re.compile(r"hydrawise-([0-9a-f]{4})\Z", re.IGNORECASE)
 _MAC_RE = re.compile(r"\A[0-9a-f]{12}\Z")
 
-# Number of trailing hex digits a controller's MAC address and serial number
-# have in common: the last four bytes of the MAC.
+# Number of hex digits that are the same at the end of a controller's MAC
+# address and serial number. These are the last four bytes of the MAC address.
 _SHARED_DIGITS = 8
 
-# Number of trailing hex digits of the MAC address that appear in the DHCP
-# hostname: the last two bytes.
+# Number of hex digits from the end of the MAC address that are in the DHCP
+# hostname. These are the last two bytes.
 _HOSTNAME_DIGITS = 4
 
 
 def normalize_mac(mac: str) -> str:
-    """Normalizes a MAC address to lowercase hex digits with no separators.
+    """Converts a MAC address to lowercase hex digits without separators.
 
-    :param mac: A MAC address, with or without ``:``, ``-`` or ``.``
-        separators.
+    :param mac: A MAC address, with or without ``:``, ``-`` or ``.`` separators.
     :raises ValueError: If ``mac`` is not a 48-bit MAC address.
-    :return: The twelve hex digits of the MAC address, lowercased.
+    :return: The twelve hex digits of the MAC address, in lowercase.
     """
     normalized = mac.replace(":", "").replace("-", "").replace(".", "").lower()
     if not _MAC_RE.match(normalized):
@@ -70,10 +73,10 @@ def normalize_mac(mac: str) -> str:
 def is_hydrawise_mac(mac: str) -> bool:
     """Whether a MAC address could belong to a Hydrawise controller.
 
-    This only checks the OUI, which the controller shares with every other
-    device using the same WiFi module, so a true result is weak evidence on its
-    own. Pair it with a
-    [DHCP_HOSTNAME_PATTERN][pydrawise.discovery.DHCP_HOSTNAME_PATTERN] match.
+    This function examines only the OUI. All devices that use the same WiFi
+    module have this OUI, so a true result is not sufficient to identify a
+    controller. Also make sure that the hostname matches
+    [DHCP_HOSTNAME_PATTERN][pydrawise.discovery.DHCP_HOSTNAME_PATTERN].
 
     :param mac: A MAC address, with or without separators.
     :raises ValueError: If ``mac`` is not a 48-bit MAC address.
@@ -82,9 +85,9 @@ def is_hydrawise_mac(mac: str) -> bool:
 
 
 def serial_matches_mac(serial_number: str, mac: str) -> bool:
-    """Whether a controller's serial number and a MAC address identify one device.
+    """Whether a serial number and a MAC address belong to the same controller.
 
-    :param serial_number: A controller's serial number, as reported by
+    :param serial_number: Serial number of a controller, from
         [ControllerHardware.serial_number][pydrawise.schema.ControllerHardware].
     :param mac: A MAC address, with or without separators.
     :raises ValueError: If ``mac`` is not a 48-bit MAC address.
@@ -97,17 +100,18 @@ def serial_matches_mac(serial_number: str, mac: str) -> bool:
 
 
 def serial_matches_hostname(serial_number: str, hostname: str) -> bool:
-    """Whether a controller's serial number and a DHCP hostname identify one device.
+    """Whether a serial number and a DHCP hostname belong to the same controller.
 
-    A hostname carries only the last two bytes of the controller's MAC address,
-    so this is a weaker match than
-    [serial_matches_mac][pydrawise.discovery.serial_matches_mac] and can
-    collide. Prefer the MAC when a discovery mechanism reports one.
+    A hostname contains only the last two bytes of the MAC address, so two
+    controllers can match the same hostname. If you know the MAC address, use
+    [serial_matches_mac][pydrawise.discovery.serial_matches_mac], which is more
+    accurate.
 
-    :param serial_number: A controller's serial number, as reported by
+    :param serial_number: Serial number of a controller, from
         [ControllerHardware.serial_number][pydrawise.schema.ControllerHardware].
-    :param hostname: A hostname, which need not be a Hydrawise one. A trailing
-        domain, if any, is ignored.
+    :param hostname: A hostname. It can be the hostname of a different type of
+        device. If the hostname includes a domain, the function ignores the
+        domain.
     """
     if (match := _HOSTNAME_RE.match(hostname.split(".")[0])) is None:
         return False
@@ -122,20 +126,19 @@ def find_controller(
     mac: str | None = None,
     hostname: str | None = None,
 ) -> Controller | None:
-    """Finds the controller a discovered device corresponds to.
+    """Finds the controller that matches a device on the network.
 
-    At least one of ``mac`` or ``hostname`` must be given; when both are, a
-    controller has to match both.
+    You must give ``mac``, ``hostname`` or both. If you give both, the
+    controller must match both.
 
-    :param controllers: Controllers to search, e.g. the result of
+    :param controllers: Controllers to search, such as the result of
         [HydrawiseBase.get_controllers][pydrawise.base.HydrawiseBase.get_controllers].
-    :param mac: MAC address of the discovered device, with or without
-        separators.
-    :param hostname: Hostname the discovered device requested.
-    :raises ValueError: If neither ``mac`` nor ``hostname`` is given, or if
+    :param mac: MAC address of the device, with or without separators.
+    :param hostname: Hostname that the device requested.
+    :raises ValueError: If you give neither ``mac`` nor ``hostname``, or if
         ``mac`` is not a 48-bit MAC address.
-    :return: The matching controller, or ``None`` if no controller matches or
-        more than one does.
+    :return: The matching controller. The result is ``None`` if no controller
+        matches, or if more than one controller matches.
     """
     if mac is None and hostname is None:
         raise ValueError("one of mac or hostname is required")

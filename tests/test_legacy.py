@@ -222,7 +222,7 @@ def test_run_zone_stop_all(mock_request, success_status):
 
 
 def test_get_raises_unknown_error_on_error_message():
-    """The v1 API reports failures in-band with a 200 and an error_message."""
+    """The v1 API reports a failure as a 200 response with an error_message."""
     with mock.patch("requests.get") as req:
         resp = mock.Mock(status_code=200)
         resp.json.return_value = {"error_message": "nope"}
@@ -241,7 +241,7 @@ def test_get_raises_for_http_status():
 
 
 def test_suspend_zone_without_loaded_zones():
-    """Targeting a specific zone needs the relay list; refuse rather than KeyError."""
+    """To use one zone, the client needs the relay list. Without it, there is a clear error, not a KeyError."""
     with mock.patch("requests.get"):
         client = legacy.LegacyHydrawise(API_KEY, load_on_init=False)
         with raises(NotInitializedError, match="No zones loaded"):
@@ -256,7 +256,7 @@ def test_run_zone_without_loaded_zones():
 
 
 def test_legacy_async_client_wraps_the_api_key(mock_request):
-    """LegacyHydrawiseAsync is a RestClient that builds its own RestAuth."""
+    """LegacyHydrawiseAsync is a RestClient that creates its own RestAuth."""
     client = legacy.LegacyHydrawiseAsync(API_KEY)
     assert isinstance(client, RestClient)
     assert client._auth._api_key == API_KEY

@@ -1,4 +1,4 @@
-"""Asynchronous client library for interacting with Hydrawise's GraphQL API."""
+"""Asynchronous client for the Hydrawise GraphQL API."""
 
 import logging
 from collections.abc import Iterable, Iterator
@@ -51,7 +51,7 @@ from .schema import (
 )
 from .schema_utils import deserialize, get_selectors
 
-# GQL is quite chatty in logs by default.
+# By default, gql writes many log messages.
 gql_log.setLevel(logging.ERROR)
 
 _LOGGER = logging.getLogger("pydrawise")
@@ -59,7 +59,7 @@ _LOGGER = logging.getLogger("pydrawise")
 
 @contextmanager
 def _translate_errors() -> Iterator[None]:
-    """Translates transport-level errors into pydrawise exceptions."""
+    """Converts network and GraphQL errors into pydrawise exceptions."""
     try:
         yield
     except TransportServerError as e:
@@ -71,12 +71,13 @@ def _translate_errors() -> Iterator[None]:
 
 
 class _SharedSessionTransport(AIOHTTPTransport):
-    """Transport that borrows a ClientSession owned by someone else.
+    """Transport that uses a ClientSession from the caller.
 
-    gql's AIOHTTPTransport creates its own session when it connects and closes
-    it on exit. A caller-supplied session outlives any one query, so neither
-    half of that is right here: connecting adopts the session as-is, and
-    closing merely detaches from it.
+    The AIOHTTPTransport class in gql creates its own session when it connects,
+    and closes that session when it exits. This is not correct for a session
+    from the caller, because the caller continues to use the session after the
+    query. Thus, this class uses the session without changes, and does not close
+    it.
     """
 
     def __init__(
@@ -84,19 +85,19 @@ class _SharedSessionTransport(AIOHTTPTransport):
     ) -> None:
         """Initializer.
 
-        :param session: The session to use. Never closed by this transport.
+        :param session: The session to use. This transport does not close it.
         """
         super().__init__(*args, **kwargs)
         self._shared_session = session
 
     async def connect(self) -> None:
-        """Adopts the caller-supplied session."""
+        """Starts to use the session from the caller."""
         if self.session is not None:
             raise TransportAlreadyConnected("Transport is already connected")
         self.session = self._shared_session
 
     async def close(self) -> None:
-        """Detaches from the caller-supplied session without closing it."""
+        """Stops the use of the caller's session, but does not close it."""
         self.session = None
 
 
@@ -112,11 +113,12 @@ _DAY_ORDER = (
 
 
 def _days_to_day_pattern(days: Iterable[DaysOfWeekEnum]) -> str:
-    """Converts a collection of weekdays into a 7-character Hydrawise dayPattern.
+    """Converts days of the week into a Hydrawise dayPattern of 7 characters.
 
-    Characters are ordered Sunday through Saturday, with ``"1"`` for active
-    days and ``"0"`` for inactive days (e.g. ``"0010100"`` for Tuesday and
-    Thursday, ``"0000000"`` for no days).
+    The first character is Sunday and the last character is Saturday. ``"1"``
+    means that the program runs on that day, and ``"0"`` means that it does not.
+    For example, ``"0010100"`` is Tuesday and Thursday, and ``"0000000"`` is no
+    days.
     """
     day_set = set(days)
     invalid = day_set - set(_DAY_ORDER)
@@ -128,10 +130,10 @@ def _days_to_day_pattern(days: Iterable[DaysOfWeekEnum]) -> str:
 def _prune_watering_report_entries(
     entries: list[WateringReportEntry], start: datetime, end: datetime
 ) -> list[WateringReportEntry]:
-    """Prune watering report entries to make sure they all fall inside the [start, end] time interval.
+    """Removes the watering report entries that are not in the [start, end] time period.
 
-    The call to watering() can return events outside of the provided time interval.
-    Filter out events that happen before or after the provided time interval.
+    The watering() call can return events that are before or after the requested
+    time period.
     """
     return list(
         filter(
@@ -158,16 +160,17 @@ def _prune_watering_report_entries(
 
 
 class Hydrawise(HydrawiseBase):
-    """Client library for interacting with Hydrawise sprinkler controllers.
+    """Client for Hydrawise sprinkler controllers.
 
-    Should be instantiated with an Auth object that handles authentication and low-level transport.
+    Create this client with an Auth object. The Auth object authenticates and
+    sends requests.
     """
 
     def __init__(self, auth: Auth, app_id: str = DEFAULT_APP_ID) -> None:
         """Initializes the client.
 
-        :param auth: Handles authentication and transport.
-        :param app_id: Unique identifier for the application accessing the Hydrawise API.
+        :param auth: Object that authenticates and sends requests.
+        :param app_id: ID of the application that uses the Hydrawise API.
         """
         self._auth = auth
         self._app_id = app_id
@@ -181,13 +184,13 @@ class Hydrawise(HydrawiseBase):
         return Client(transport=transport, parse_results=True)
 
     async def _request_args(self) -> dict[str, Any]:
-        """Builds the arguments to send with a single request.
+        """Makes the arguments for one request.
 
-        The authorization header and the timeout are sent per-request rather
-        than installed on the session: a caller-supplied session is shared with
-        unrelated callers, so it must not carry our credentials and its own
-        timeout shouldn't decide how long we wait. gql only applies
-        transport-level headers to sessions it creates itself anyway.
+        We send the authorization header and the timeout with each request, and do not
+        set them on the session. Other code can also use a session from the caller, so
+        the session must not contain our credentials. Also, the timeout of the session
+        must not change how long we wait. gql adds transport headers only to the
+        sessions that it creates.
         """
         return {
             "headers": {"Authorization": await self._auth.token()},
@@ -219,17 +222,18 @@ class Hydrawise(HydrawiseBase):
             if status == "ERROR":
                 raise MutationError(resp["summary"])
             elif status == "WARNING":
-                # Not a problem: the API accepted the command, and the summary
-                # says when the controller will act on it ("Starting Zone 1 in
-                # 14 seconds"). Logging it as a warning floods callers' logs.
+                # This is not a problem. The API accepted the command, and the summary
+                # tells when the controller will do it (for example, "Starting Zone 1 in
+                # 14 seconds"). If we log it as a warning, the logs of the caller fill
+                # with these messages.
                 _LOGGER.debug(resp["summary"])
             return
         elif not resp:
-            # Assume bool or nullable object response
+            # Assume that the response is a boolean, or an object that can be null.
             raise MutationError
 
     async def get_user(self, fetch_zones: bool = True) -> User:
-        """Retrieves the currently authenticated user.
+        """Gets the authenticated user.
 
         :param fetch_zones: Whether to include zones in the controller response.
         :rtype: User
@@ -245,7 +249,7 @@ class Hydrawise(HydrawiseBase):
     async def get_controllers(
         self, fetch_zones: bool = True, fetch_sensors: bool = True
     ) -> list[Controller]:
-        """Retrieves all controllers associated with the currently authenticated user.
+        """Gets all the controllers in the user's account.
 
         :param fetch_zones: Whether to include zones in the response.
         :param fetch_sensors: Whether to include sensors in the response.
@@ -267,9 +271,9 @@ class Hydrawise(HydrawiseBase):
         return deserialize(list[Controller], result["me"]["controllers"])
 
     async def get_controller(self, controller_id: int) -> Controller:
-        """Retrieves a single controller by its unique identifier.
+        """Gets one controller by its ID.
 
-        :param controller_id: Unique identifier for the controller to retrieve.
+        :param controller_id: ID of the controller.
         :rtype: Controller
         """
         result = await self._query(
@@ -280,9 +284,9 @@ class Hydrawise(HydrawiseBase):
         return deserialize(Controller, result["controller"])
 
     async def get_zones(self, controller: Controller) -> list[Zone]:
-        """Retrieves zones associated with the given controller.
+        """Gets the zones of a controller.
 
-        :param controller: Controller whose zones to fetch.
+        :param controller: Controller that has the zones.
         :rtype: list[Zone]
         """
         result = await self._query(
@@ -293,9 +297,9 @@ class Hydrawise(HydrawiseBase):
         return deserialize(list[Zone], result["controller"]["zones"])
 
     async def get_zone(self, zone_id: int) -> Zone:
-        """Retrieves a zone by its unique identifier.
+        """Gets one zone by its ID.
 
-        :param zone_id: The zone's unique identifier.
+        :param zone_id: ID of the zone.
         :rtype: Zone
         """
         result = await self._query(
@@ -311,12 +315,12 @@ class Hydrawise(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts a zone's run cycle.
+        """Starts a zone.
 
         :param zone: The zone to start.
-        :param mark_run_as_scheduled: Whether to mark the zone as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zone. If not
-            specified (or zero), will run for its default configured time.
+        :param mark_run_as_scheduled: Whether to record this run as a scheduled run.
+        :param custom_run_duration: Time to run the zone, in seconds. If this is
+            zero, the zone runs for its configured time.
         """
         kwargs = {
             "zoneId": zone.id,
@@ -348,12 +352,12 @@ class Hydrawise(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts all zones attached to a controller.
+        """Starts all the zones of a controller.
 
-        :param controller: The controller whose zones to start.
-        :param mark_run_as_scheduled: Whether to mark the zones as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zones. If not
-            specified (or zero), will run for each zone's default configured time.
+        :param controller: The controller that has the zones.
+        :param mark_run_as_scheduled: Whether to record these runs as scheduled runs.
+        :param custom_run_duration: Time to run each zone, in seconds. If this is
+            zero, each zone runs for its configured time.
         """
         kwargs = {
             "controllerId": controller.id,
@@ -369,9 +373,9 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def stop_all_zones(self, controller: Controller) -> None:
-        """Stops all zones attached to a controller.
+        """Stops all the zones of a controller.
 
-        :param controller: The controller whose zones to stop.
+        :param controller: The controller that has the zones.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.stopAllZones.args(controllerId=controller.id).select(
@@ -380,10 +384,10 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def suspend_zone(self, zone: Zone, until: datetime) -> None:
-        """Suspends a zone's schedule.
+        """Suspends the schedule of a zone.
 
         :param zone: The zone to suspend.
-        :param until: When the suspension should end.
+        :param until: Time when the suspension ends.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.suspendZone.args(
@@ -395,9 +399,9 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def resume_zone(self, zone: Zone) -> None:
-        """Resumes a zone's schedule.
+        """Resumes the schedule of a zone.
 
-        :param zone: The zone whose schedule to resume.
+        :param zone: The zone to resume.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.resumeZone.args(zoneId=zone.id).select(
@@ -406,10 +410,10 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def suspend_all_zones(self, controller: Controller, until: datetime) -> None:
-        """Suspends the schedule of all zones attached to a given controller.
+        """Suspends the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to suspend.
-        :param until: When the suspension should end.
+        :param controller: The controller that has the zones.
+        :param until: Time when the suspension ends.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.suspendAllZones.args(
@@ -421,9 +425,9 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def resume_all_zones(self, controller: Controller) -> None:
-        """Resumes the schedule of all zones attached to the given controller.
+        """Resumes the schedules of all the zones of a controller.
 
-        :param controller: The controller whose zones to resume.
+        :param controller: The controller that has the zones.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.resumeAllZones.args(controllerId=controller.id).select(
@@ -432,9 +436,9 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def delete_zone_suspension(self, suspension: ZoneSuspension) -> None:
-        """Removes a specific zone suspension.
+        """Deletes one suspension of a zone.
 
-        Useful when there are multiple suspensions for a zone in effect.
+        Use this method when a zone has more than one suspension.
 
         :param suspension: The suspension to delete.
         """
@@ -443,9 +447,9 @@ class Hydrawise(HydrawiseBase):
         )
 
     async def get_sensors(self, controller: Controller) -> list[Sensor]:
-        """Retrieves sensors associated with the given controller.
+        """Gets the sensors of a controller.
 
-        :param controller: Controller whose sensors to fetch.
+        :param controller: Controller that has the sensors.
         :rtype: list[Sensor]
         """
         result = await self._query(
@@ -456,10 +460,10 @@ class Hydrawise(HydrawiseBase):
         return deserialize(list[Sensor], result["controller"]["sensors"])
 
     async def update_master_valve(self, controller: Controller, zone: Zone) -> None:
-        """Updates the controller's master valve.
+        """Sets the master valve of a controller.
 
-        :param controller: Controller whose master valve to update.
-        :param zone: Zone to use as the controller's master valve.
+        :param controller: Controller to change.
+        :param zone: Zone to use as the master valve.
         """
         await self._mutation(
             DSL_SCHEMA.Mutation.updateControllerMasterValve.args(
@@ -470,10 +474,10 @@ class Hydrawise(HydrawiseBase):
     async def get_water_flow_summary(
         self, controller: Controller, sensor: Sensor, start: datetime, end: datetime
     ) -> SensorFlowSummary:
-        """Retrieves the water flow summary for a given sensor.
+        """Gets the water flow summary of a sensor.
 
-        :param controller: Controller that controls the sensor.
-        :param sensor: Sensor for which a water flow summary is fetched.
+        :param controller: Controller that has the sensor.
+        :param sensor: Flow sensor to get the summary for.
         :param start: Start time.
         :param end: End time.
         :rtype: SensorFlowSummary
@@ -490,9 +494,8 @@ class Hydrawise(HydrawiseBase):
             )
         )
 
-        # There is no way to query for one particular sensor through GraphQL. We need
-        # to filter here instead. This should not really be a performance problem in
-        # practice since it is unlikely for a controller to have more than one water
+        # GraphQL cannot query for one sensor, so we must find the sensor here. This is
+        # not slow in practice, because a controller usually has no more than one flow
         # sensor.
         sensors = list(
             filter(lambda s: s["id"] == sensor.id, result["controller"]["sensors"])
@@ -510,9 +513,9 @@ class Hydrawise(HydrawiseBase):
     async def get_watering_report(
         self, controller: Controller, start: datetime, end: datetime
     ) -> list[WateringReportEntry]:
-        """Retrieves a watering report for the given controller and time period.
+        """Gets the watering report of a controller for a time period.
 
-        :param controller: The controller whose watering report to generate.
+        :param controller: The controller to get the report for.
         :param start: Start time.
         :param end: End time."""
         result = await self._query(
@@ -538,17 +541,16 @@ class Hydrawise(HydrawiseBase):
     async def get_water_use_summary(
         self, controller: Controller, start: datetime, end: datetime
     ) -> ControllerWaterUseSummary:
-        """Calculate the water use for the given controller and time period.
+        """Calculates the water use of a controller for a time period.
 
-        :param controller: The controller whose water use to report.
-        :param start: Start time
+        :param controller: The controller to calculate the water use for.
+        :param start: Start time.
         :param end: End time."""
         has_flow_sensors = controller.sensors and any(
             s.model.sensor_type == CustomSensorTypeEnum.FLOW for s in controller.sensors
         )
         selectors = [
-            # Request the watering report that contains both the
-            # amount of water used as well as the watering time.
+            # Get the watering report. It contains the water used and the watering time.
             DSL_SCHEMA.Controller.reports.select(
                 DSL_SCHEMA.Reports.watering(
                     **{
@@ -559,7 +561,7 @@ class Hydrawise(HydrawiseBase):
             )
         ]
         if has_flow_sensors:
-            # Only request the flow summary in the presence of flow sensors
+            # Get the flow summary only if there are flow sensors.
             selectors.append(
                 DSL_SCHEMA.Controller.sensors.select(
                     *get_selectors(Sensor),
@@ -620,8 +622,8 @@ class Hydrawise(HydrawiseBase):
                 if summary.unit is None:
                     summary.unit = sensor.flow_summary.total_water_volume.unit
 
-        # Correct for inaccuracies. The watering report and flow summaries are not always
-        # updated with the same frequency.
+        # Correct for small errors. The watering report and the flow summaries are not
+        # always updated at the same time.
         if total_use > total_active_use:
             total_inactive_use = total_use - total_active_use
         else:
@@ -638,20 +640,19 @@ class Hydrawise(HydrawiseBase):
         program: StandardProgram,
         days: Iterable[DaysOfWeekEnum],
     ) -> None:
-        """Updates the run days of a standard watering program.
+        """Sets the days on which a standard watering program runs.
 
-        Fetches the program's current configuration (including conditional
-        watering adjustments and zone run times) before calling
-        ``updateStandardProgram`` so that existing settings are preserved.
-        Only programs using the day-of-week (``"dow"``) day pattern are
-        supported.
+        This method first gets the current settings of the program. These include the
+        conditional watering adjustments and the zone run times. It then sends them back
+        in the ``updateStandardProgram`` call, so that they do not change. The program
+        must use the day-of-week (``"dow"``) day pattern.
 
-        :param controller: The controller that owns the program.
-        :param program: The standard program to update.
-        :param days: Weekdays on which the program should run. Pass an empty
-            iterable to disable all days.
-        :raises ValueError: If the program is not found, does not use the
-            ``"dow"`` day pattern, or an invalid day is provided.
+        :param controller: The controller that has the program.
+        :param program: The standard program to change.
+        :param days: Days of the week on which the program runs. If this is empty, the
+            program does not run on any day.
+        :raises ValueError: If the program does not exist, if it does not use the
+            ``"dow"`` day pattern, or if a day is not valid.
         """
         day_pattern = _days_to_day_pattern(days)
         if (

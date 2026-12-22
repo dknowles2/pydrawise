@@ -32,11 +32,11 @@ from pydrawise.schema_utils import deserialize
 
 
 def _is_converted(annotation) -> bool:
-    """Whether a field deserializes through a converter.
+    """Whether a field uses a converter.
 
-    Such a field's Python type deliberately differs from its GraphQL type
-    (a `timedelta` from an Int, say), so the scalar type comparison below
-    doesn't apply to it.
+    The Python type of such a field is different from its GraphQL type. For
+    example, a `timedelta` comes from an Int. Thus, the comparison of scalar
+    types below does not apply to it.
     """
     if getattr(annotation, "__metadata__", ()):
         return True
@@ -56,20 +56,20 @@ def test_valid_schema():
             # Ignore internal types
             continue
         if not is_dataclass(v):
-            # Only look at dataclass types
+            # Examine only dataclass types.
             continue
         if v.__module__ != _schema.__name__:
-            # Ignore dataclasses imported from elsewhere (pydantic's
-            # BeforeValidator, say) that happen to be in this namespace.
+            # Ignore dataclasses from other modules that are in this namespace, such as
+            # BeforeValidator from pydantic.
             continue
         name = _graphql_type_name(v)
         annotated_hints = get_type_hints(v, include_extras=True)
 
         st = gql_schema.get_type(name)
         assert st is not None, f"{name} not found in schema"
-        # Every dataclass in schema.py maps to a GraphQL type that has fields --
-        # an object type, or an interface such as Program. The isinstance check
-        # both documents that and gives `st.fields` a type.
+        # Each dataclass in schema.py matches a GraphQL type that has fields. This is an
+        # object type, or an interface such as Program. The isinstance check shows this
+        # to the reader, and gives `st.fields` a type.
         assert isinstance(st, GraphQLObjectType | GraphQLInterfaceType), (
             f"{name} has no fields"
         )
@@ -247,7 +247,7 @@ def _zone(suspended_until):
 
 
 def _relay_json(time_, type_=1, run=1800):
-    """A REST API statusschedule.php 'relays' entry."""
+    """An item in the 'relays' list from the statusschedule.php endpoint of the REST API."""
     return {
         "name": "Zone A",
         "period": 259200,
@@ -264,10 +264,10 @@ def _relay_json(time_, type_=1, run=1800):
 def test_update_with_json_preserves_dated_suspension_with_scheduled_next_run():
     """Regression test for #493.
 
-    The REST API can't represent a non-permanent (GraphQL-managed) suspension:
-    a suspended-until-a-date zone looks identical in the REST response to an
-    unsuspended one, since both report a normal upcoming next-run time. A REST
-    poll must not clobber the suspension in that case.
+    The REST API cannot show a suspension that has an end date, such as one from
+    the GraphQL API. In the REST response, this zone looks the same as a zone
+    that is not suspended. Both have a normal next run time. A REST poll must
+    not remove the suspension in this case.
     """
     suspended_until = datetime(2026, 8, 1, 12, 0, 0)
     zone = _zone(suspended_until)
@@ -288,7 +288,7 @@ def test_update_with_json_leaves_unsuspended_zone_unsuspended():
 
 
 def test_update_with_json_clears_suspension_for_running_zone():
-    """A zone that's actively running cannot be suspended."""
+    """A zone that runs now cannot be suspended."""
     zone = _zone(datetime(2026, 8, 1, 12, 0, 0))
 
     zone.update_with_json(_relay_json(time_=1, run=1788))
@@ -316,16 +316,15 @@ def test_update_with_json_sets_permanent_suspension_from_type_110():
 def test_update_with_json_untrusted_sentinel_does_not_originate_suspension():
     """Regression test for #176404.
 
-    The REST API sends the same 'not scheduled to run' sentinel when a zone
-    is merely being held off by a rain sensor as it does for a truly
-    suspended zone -- it can't tell the two apart. Callers that already have
-    a more reliable source of truth (e.g. HybridClient, whose cached zone was
-    last populated by the GraphQL API) pass trust_suspension_sentinel=False.
-    If we don't already have a reason to believe the zone is suspended, the
-    sentinel must not be treated as authoritative in that case, or a
-    rain-sensor hold would falsely flip the zone to suspended until the next
-    GraphQL poll corrects it -- causing Home Assistant's automatic watering
-    switch to flap.
+    The REST API sends the same special value for a suspended zone and for a
+    zone that a rain sensor stops. We cannot know the difference from the REST
+    data. Some callers have better data and set trust_suspension_sentinel=False.
+    For example, the cached zones of HybridClient come from the GraphQL API.
+
+    In that case, the special value must not suspend a zone that is not already
+    suspended. If it did, a rain sensor would change the zone to suspended until
+    the next GraphQL poll. The automatic watering switch in Home Assistant would
+    then change between on and off.
     """
     zone = _zone(None)
 
@@ -347,9 +346,11 @@ def test_update_with_json_untrusted_type_110_does_not_originate_suspension():
 
 
 def test_update_with_json_untrusted_sentinel_still_corroborates_known_suspension():
-    """Even with trust_suspension_sentinel=False, a REST sentinel corroborates
-    a suspension we already know about (e.g. from the GraphQL API) rather
-    than being ignored outright."""
+    """The special value can confirm a suspension when trust_suspension_sentinel=False.
+
+    If we already know about the suspension (for example, from the GraphQL API),
+    we do not ignore the special value.
+    """
     suspended_until = datetime(2026, 8, 1, 12, 0, 0)
     zone = _zone(suspended_until)
 
@@ -367,7 +368,7 @@ def test_converts_a_unix_timestamp():
 
 
 def test_time_range_preserves_null_bounds():
-    """Null validFrom/validTo must stay None so mutations write null back."""
+    """If validFrom and validTo are null, they stay None, so that mutations send null again."""
     time_range = deserialize(_schema.TimeRange, {"validFrom": None, "validTo": None})
     assert time_range.valid_from is None
     assert time_range.valid_to is None
@@ -379,8 +380,11 @@ def test_converts_an_hour_minute_string():
 
 
 def test_accepts_an_already_converted_value():
-    """The converters pass a native value through, so these dataclasses stay
-    constructible with ordinary Python values -- which the REST paths rely on."""
+    """The converters do not change values that already have the Python type.
+
+    Thus, code can create these dataclasses with usual Python values. The REST
+    code needs this.
+    """
     start = _schema.ProgramStartTime(id=1, time=time(6, 30))
     assert start.time == time(6, 30)
 
@@ -392,11 +396,11 @@ def test_accepts_an_already_converted_value():
 
 
 def test_converts_a_datetime_object_instance():
-    """A GraphQL DateTime arrives as a mapping, but an already-built one works.
+    """A GraphQL DateTime is a mapping, but a DateTime object is also accepted.
 
-    The field is annotated as a datetime, so this is deliberately looser than
-    the type says -- it keeps DateTime.from_json usable as an input the way
-    apischema's DateTime conversion was.
+    The type hint of the field is datetime, so the code accepts more than the
+    type hint permits. This is intentional. The DateTime conversion in apischema
+    did the same, and it lets you use a DateTime object as an input.
     """
     run = _schema.ScheduledZoneRun(
         start_time=_schema.DateTime(  # type: ignore[arg-type]
@@ -414,16 +418,16 @@ def test_rejects_a_datetime_object_with_no_timestamp():
 
 
 def test_rejects_null_for_a_required_field():
-    """Only _optional_field falls back to its default; everything else is fatal."""
+    """Only an _optional_field uses its default value. All other fields raise an error."""
     with pytest.raises(ValidationError):
         deserialize(_schema.StatusCodeAndSummary, {"status": None})
 
 
 def test_schemas_are_built_at_import():
-    """No schema is left for pydantic to build lazily on first use.
+    """pydantic has no schemas left to build at the first use.
 
-    Checked in a fresh interpreter, because any earlier test that constructs
-    one of these types builds its schema as a side effect.
+    This test uses a new Python process. In the same process, an earlier test
+    could create one of these types, and that would build its schema.
     """
     code = (
         "import dataclasses, pydrawise.schema as s; "
@@ -439,5 +443,5 @@ def test_schemas_are_built_at_import():
 
 @freeze_time("2024-01-01")
 def test_construct_under_freeze_time():
-    """Constructing a type under freeze_time works, whatever ran before."""
+    """You can create a type under freeze_time, and earlier code has no effect on this."""
     assert _schema.User(controllers=[_schema.Controller(zones=[_schema.Zone()])])

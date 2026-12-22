@@ -1,5 +1,5 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
+# This workflow installs the Python dependencies, then runs the tests and the linters
+# with different versions of Python. For more information, see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
 
 name: Build and Test
 
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch makes an in-flight run redundant.
+# When there is a new push to a pull request, cancel the run that is in progress.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,10 +37,10 @@ jobs:
       run: |
         uv run --locked pytest --cov --cov-report=term-missing --cov-fail-under=99
   ruff:
-    # Lint and format results don't vary by interpreter, so this matrix is
-    # redundant -- but `ruff (3.11)` and `ruff (3.12)` are required status
-    # checks on main, so collapsing it to a single job blocks every merge
-    # until branch protection is updated to match.
+    # The ruff results are the same for all Python versions, so this matrix is not
+    # necessary. But `ruff (3.11)` and `ruff (3.12)` are required status checks on
+    # main. If you change this to a single job, you must also change the branch
+    # protection rules. If you do not, GitHub blocks all merges.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -81,13 +81,13 @@ jobs:
       run: |
         uv run --locked mypy .
   docs:
-    # Read the Docs builds the published site; this catches broken
-    # cross-references and other mkdocs warnings on the PR itself.
+    # Read the Docs builds the public site. This job finds broken cross-references
+    # and other mkdocs warnings in the pull request.
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
       with:
-        fetch-depth: 0  # setuptools_scm needs history to derive a version
+        fetch-depth: 0  # setuptools_scm uses the git history to find the version
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -98,13 +98,13 @@ jobs:
       run: |
         uv run --locked --extra docs mkdocs build --strict
   package:
-    # Catches packaging problems (bad metadata, a README that won't render on
-    # PyPI) here rather than at release time, when publishing is automatic.
+    # Find package problems before a release, because publishing is automatic. Examples
+    # are incorrect metadata, or a README that PyPI cannot show.
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
       with:
-        fetch-depth: 0  # setuptools_scm needs history to derive a version
+        fetch-depth: 0  # setuptools_scm uses the git history to find the version
     - name: Set up Python
       uses: actions/setup-python@v7
       with:

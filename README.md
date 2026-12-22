@@ -4,9 +4,9 @@
 [![pypi version](https://img.shields.io/pypi/v/pydrawise.svg)](https://pypi.python.org/pypi/pydrawise)
 [![docs](https://readthedocs.org/projects/pydrawise/badge/?version=latest)](https://pydrawise.readthedocs.io/en/latest/?badge=latest)
 
-Pydrawise is an asynchronous Python 3 library for interacting with Hydrawise sprinkler controllers.
+Pydrawise is an asynchronous Python 3 library that controls Hydrawise sprinkler controllers.
 
-*Note that this project has no official relationship with Hydrawise or Hunter. Use at your own risk.*
+*This project has no official relationship with Hydrawise or Hunter. Use it at your own risk.*
 
 ## Usage
 
@@ -17,13 +17,13 @@ from pydrawise import Auth, Hydrawise
 
 
 async def main():
-    # Create a Hydrawise object and authenticate with your credentials.
+    # Create a Hydrawise object with your username and password.
     h = Hydrawise(Auth("username", "password"))
 
-    # List the controllers attached to your account.
+    # Get the controllers in your account.
     controllers = await h.get_controllers()
 
-    # List the zones controlled by the first controller.
+    # Get the zones of the first controller.
     zones = await h.get_zones(controllers[0])
 
     # Start the first zone.
@@ -34,12 +34,15 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-The example above uses `pydrawise.Hydrawise`, which talks to Hydrawise's GraphQL API. Pydrawise
-also provides a REST API client (`pydrawise.rest.RestClient`) and a hybrid client
-(`pydrawise.hybrid.HybridClient`) that prefers GraphQL but falls back to REST when GraphQL
-requests are throttled. See the [usage guide](https://pydrawise.readthedocs.io/en/latest/usage/)
-for more examples, and the [full API reference](https://pydrawise.readthedocs.io/en/latest/reference/)
-for details.
+This example uses `pydrawise.Hydrawise`, which is a client for the Hydrawise GraphQL API. Pydrawise
+has two other asynchronous clients:
+
+- `pydrawise.rest.RestClient` uses the REST API.
+- `pydrawise.hybrid.HybridClient` uses the GraphQL API until it reaches a limit on the number of
+  requests. Then it uses the REST API.
+
+For more examples, see the [usage guide](https://pydrawise.readthedocs.io/en/latest/usage/). For
+details, see the [API reference](https://pydrawise.readthedocs.io/en/latest/reference/).
 
 ## Installation
 
@@ -53,21 +56,21 @@ $ pip install pydrawise
 
 ### Source code
 
-Pydrawise is actively developed on Github, where the code is [always available](https://github.com/dknowles2/pydrawise).
+The source code is [on GitHub](https://github.com/dknowles2/pydrawise).
 
-You can either clone the public repository:
+You can clone the public repository:
 
 ```sh
 $ git clone https://github.com/dknowles2/pydrawise
 ```
 
-Or download the latest [tarball](https://github.com/dknowles2/pydrawise/tarball/main):
+Or you can download the latest [tarball](https://github.com/dknowles2/pydrawise/tarball/main):
 
 ```sh
 $ curl -OL https://github.com/dknowles2/pydrawise/tarball/main
 ```
 
-Once you have a copy of the source, you can embed it in your own Python package, or install it into your site-packages easily:
+When you have a copy of the source code, you can install it with this command:
 
 ```sh
 $ cd pydrawise

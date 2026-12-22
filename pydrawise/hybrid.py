@@ -1,7 +1,4 @@
-"""Client library for interacting with Hydrawise APIs.
-
-This utilizes both the GraphQL and REST APIs.
-"""
+"""Client that uses the Hydrawise GraphQL and REST APIs."""
 
 import logging
 from asyncio import Lock
@@ -34,12 +31,15 @@ _LOGGER = logging.getLogger("pydrawise")
 
 @dataclass
 class Throttler:
-    """Tracks a token budget for calls made within a recurring time window.
+    """Limits the number of calls in a time window that repeats.
 
-    :param epoch_interval: Length of each recurring time window.
-    :param last_epoch: When the current window started.
-    :param tokens_per_epoch: Maximum number of tokens that may be spent per window.
-    :param tokens: Number of tokens already spent in the current window.
+    Each call uses one token. When a new window starts, all the tokens are
+    available again.
+
+    :param epoch_interval: Length of each time window.
+    :param last_epoch: Time when the current window started.
+    :param tokens_per_epoch: Maximum number of tokens to use in each window.
+    :param tokens: Number of tokens used in the current window.
     """
 
     epoch_interval: timedelta
@@ -49,20 +49,20 @@ class Throttler:
 
     @property
     def next_epoch(self) -> datetime:
-        """When the current window ends and a new one begins."""
+        """Time when the current window ends and a new window starts."""
         return self.last_epoch + self.epoch_interval
 
     def check(self, tokens: int = 1) -> bool:
-        """Returns whether spending the given number of tokens is currently allowed.
+        """Returns whether the given number of tokens is available now.
 
-        :param tokens: Number of tokens the caller wants to spend.
+        :param tokens: Number of tokens that the caller wants to use.
         """
         if datetime.now() > self.next_epoch:
             return tokens <= self.tokens_per_epoch
         return (self.tokens + tokens) <= self.tokens_per_epoch
 
     def mark(self) -> None:
-        """Records that a token was spent, starting a new window if necessary."""
+        """Records the use of one token, and starts a new window if necessary."""
         if (now := datetime.now()) > self.next_epoch:
             self.last_epoch = now
             self.tokens = 1
@@ -71,7 +71,7 @@ class Throttler:
 
     @property
     def debug_str(self) -> str:
-        """A human-readable summary of the throttler's current state."""
+        """Text that shows the current state of the throttler."""
         next_epoch_delta = self.next_epoch - datetime.now()
         return f"{self.tokens}/{self.tokens_per_epoch} tokens used; next epoch in: {next_epoch_delta}"
 
@@ -81,15 +81,15 @@ P = ParamSpec("P")
 
 
 def throttle(fn: Callable[P, Awaitable[T]]) -> Callable[P, Coroutine[None, None, T]]:
-    """Decorator that throttles a HybridClient GraphQL-backed method.
+    """Decorator that limits how often a HybridClient method calls the GraphQL API.
 
-    Calls are keyed by their first positional argument (a Controller's id, or
-    the argument itself if it isn't a Controller). While the GraphQL throttle
-    has budget, the wrapped method is called and its result cached. Once the
-    throttle is exhausted, the cached result for that key is returned instead;
-    if there is no cached result yet, ThrottledError is raised.
+    The cache key is the first argument of the method. If this argument is a
+    Controller, the key is its ID. While GraphQL tokens are available, the
+    decorator calls the method and caches the result. When no tokens are left,
+    it returns the cached result for that key. If there is no cached result, it
+    raises ThrottledError.
 
-    :param fn: The bound HybridClient method to wrap.
+    :param fn: The HybridClient method to wrap.
     """
 
     @wraps(fn)
@@ -97,9 +97,10 @@ def throttle(fn: Callable[P, Awaitable[T]]) -> Callable[P, Coroutine[None, None,
         assert len(args) > 1
         assert isinstance(args[0], HybridClient)
         self: HybridClient = args[0]
-        # The cache lives on the instance, not in this closure: the closure is
-        # created once per decorated method at class-definition time, so a
-        # cache here would be shared by every HybridClient in the process.
+        # Keep the cache on the instance, not in this closure. Python creates the
+        # closure only once for each decorated method, when it defines the class. Thus,
+        # all the HybridClient objects in the process would share a cache in the
+        # closure.
         cache: dict[str, T] = self._throttle_cache.setdefault(fn.__name__, {})
         k = str(args[1].id if isinstance(args[1], Controller) else args[1])
         async with self._lock:
@@ -115,15 +116,15 @@ def throttle(fn: Callable[P, Awaitable[T]]) -> Callable[P, Coroutine[None, None,
 
 
 class HybridClient(HydrawiseBase):
-    """Client library that uses both the GraphQL and REST Hydrawise APIs.
+    """Client that uses both the GraphQL API and the REST API of Hydrawise.
 
-    Prefers the GraphQL API, but falls back to (and caches results from) the
-    REST API when GraphQL requests are throttled. This is useful for
-    applications that poll frequently and want to stay within Hydrawise's
-    GraphQL rate limits.
+    This client uses the GraphQL API when it can. When the limit on GraphQL
+    requests is reached, it uses the REST API and caches the results. Use this
+    client if your application polls frequently and must stay below the
+    Hydrawise GraphQL rate limits.
 
-    Should be instantiated with a HybridAuth object that handles
-    authentication and low-level transport for both APIs.
+    Create this client with a HybridAuth object. The HybridAuth object
+    authenticates and sends requests for both APIs.
     """
 
     def __init__(
@@ -136,11 +137,11 @@ class HybridClient(HydrawiseBase):
     ) -> None:
         """Initializes the client.
 
-        :param auth: Handles authentication and transport for both APIs.
-        :param app_id: Unique identifier for the application accessing the Hydrawise API.
-        :param gql_client: GraphQL client to use. If not specified, one will be created.
-        :param gql_throttle: Throttler controlling how often the GraphQL API may be called.
-        :param rest_throttle: Throttler controlling how often the REST API may be called.
+        :param auth: Object that authenticates and sends requests for both APIs.
+        :param app_id: ID of the application that uses the Hydrawise API.
+        :param gql_client: GraphQL client to use. If you do not give one, this client creates it.
+        :param gql_throttle: Throttler that limits calls to the GraphQL API.
+        :param rest_throttle: Throttler that limits calls to the REST API.
         """
         if gql_client is None:
             gql_client = Hydrawise(auth, app_id)
@@ -151,7 +152,7 @@ class HybridClient(HydrawiseBase):
         self._controllers: dict[int, Controller] = {}
         self._zones: dict[int, Zone] = {}
         self._rest_ok: set[int] = set()
-        # Per-method result caches used by @throttle, keyed by method name.
+        # Results that @throttle caches. The keys are the method names.
         self._throttle_cache: dict[str, dict[str, Any]] = {}
         if gql_throttle is None:
             gql_throttle = Throttler(
@@ -165,10 +166,10 @@ class HybridClient(HydrawiseBase):
         self._rest_throttle: Throttler = rest_throttle
 
     async def get_user(self, fetch_zones: bool = True) -> User:
-        """Retrieves the currently authenticated user.
+        """Gets the authenticated user.
 
-        Uses the GraphQL API while it has throttle budget, refreshing zones
-        from the REST API otherwise.
+        This method uses the GraphQL API while tokens are available. When no tokens are
+        left, it updates the zones from the REST API.
 
         :param fetch_zones: Whether to include zones in the controller response.
         :rtype: User
@@ -182,8 +183,8 @@ class HybridClient(HydrawiseBase):
                     for zone in controller.zones:
                         self._zones[zone.id] = zone
             elif fetch_zones:
-                # If we're not fetching zones, there's nothing to update.
-                # The REST API doesn't return anything useful for a User.
+                # If the caller did not ask for zones, there is nothing to update. The
+                # REST API does not return useful data for a User.
                 await self._update_zones()
             else:
                 _LOGGER.debug(
@@ -195,11 +196,11 @@ class HybridClient(HydrawiseBase):
     async def get_controllers(
         self, fetch_zones: bool = True, fetch_sensors: bool = True
     ) -> list[Controller]:
-        """Retrieves all controllers associated with the currently authenticated user.
+        """Gets all the controllers in the user's account.
 
-        Uses the GraphQL API while it has throttle budget, refreshing zones
-        from the REST API otherwise. Results are cached and returned from the
-        cache on subsequent calls once throttled.
+        This method uses the GraphQL API while tokens are available, and caches the
+        results. When no tokens are left, it returns the cached controllers and updates
+        their zones from the REST API.
 
         :param fetch_zones: Whether to include zones in the response.
         :param fetch_sensors: Whether to include sensors in the response.
@@ -211,15 +212,16 @@ class HybridClient(HydrawiseBase):
                     fetch_zones, fetch_sensors
                 )
                 self._gql_throttle.mark()
-                # Make sure we have enough tokens to refresh the user info & all controllers.
+                # Make sure that there are enough tokens to refresh the user and all the
+                # controllers.
                 self._rest_throttle.tokens_per_epoch = len(controllers) + 1
                 for controller in controllers:
                     self._controllers[controller.id] = controller
                     for zone in controller.zones:
                         self._zones[zone.id] = zone
             elif fetch_zones:
-                # If we're not fetching zones, there's nothing to update.
-                # The REST API doesn't return anything useful for a User.
+                # If the caller did not ask for zones, there is nothing to update. The
+                # REST API does not return useful data for a User.
                 await self._update_zones()
             else:
                 _LOGGER.debug(
@@ -228,12 +230,12 @@ class HybridClient(HydrawiseBase):
         return list(self._controllers.values())
 
     async def get_controller(self, controller_id: int) -> Controller:
-        """Retrieves a single controller by its unique identifier.
+        """Gets one controller by its ID.
 
-        Uses the GraphQL API while it has throttle budget; otherwise returns
-        the cached controller.
+        This method uses the GraphQL API while tokens are available. When no tokens are
+        left, it returns the cached controller.
 
-        :param controller_id: Unique identifier for the controller to retrieve.
+        :param controller_id: ID of the controller.
         :rtype: Controller
         """
         async with self._lock:
@@ -249,12 +251,12 @@ class HybridClient(HydrawiseBase):
         return self._controllers[controller_id]
 
     async def get_zones(self, controller: Controller) -> list[Zone]:
-        """Retrieves zones associated with the given controller.
+        """Gets the zones of a controller.
 
-        Uses the GraphQL API while it has throttle budget, refreshing from
-        the REST API otherwise.
+        This method uses the GraphQL API while tokens are available. When no tokens are
+        left, it updates the zones from the REST API.
 
-        :param controller: Controller whose zones to fetch.
+        :param controller: Controller that has the zones.
         :rtype: list[Zone]
         """
         async with self._lock:
@@ -281,7 +283,8 @@ class HybridClient(HydrawiseBase):
             controller_ids = list(self._controllers.keys())
 
         if not self._rest_throttle.check(len(controller_ids)):
-            # We don't have enough quota to update everything, so update nothing.
+            # There are not enough tokens to update all the controllers, so do not
+            # update any.
             _LOGGER.debug(
                 "REST _update_zones() throttled: %s", self._rest_throttle.debug_str
             )
@@ -295,11 +298,12 @@ class HybridClient(HydrawiseBase):
                     "statusschedule.php", controller_id=controller_id
                 )
             except (NotAuthorizedError, APIError) as e:
-                # The REST API key is only valid for one controller. For multi-controller
-                # setups, secondary controllers will return "API key not valid" (a 404) or
-                # a 403 (e.g. a controller with no serial number attached). We track
-                # success across iterations so that if at least one controller succeeds,
-                # failures on others are treated as expected and suppressed.
+                # The REST API key is valid for only one controller. If the account has
+                # more controllers, the API returns an error for each of the others. The
+                # error is "API key not valid" (a 404) or a 403 (for example, if a
+                # controller has no serial number). We count the successful updates. If
+                # one or more controllers are successful, we expect the other failures
+                # and ignore them.
                 _LOGGER.debug(
                     "REST update skipped for controller %s (likely secondary): %s",
                     controller_id,
@@ -313,47 +317,44 @@ class HybridClient(HydrawiseBase):
             zones = []
             for zone_json in json["relays"]:
                 if zone := self._zones.get(zone_json["relay_id"]):
-                    # This zone was last populated by the GraphQL API (or by a
-                    # prior REST update layered on top of one), so it's a more
-                    # reliable source of truth than this REST poll alone.
+                    # The data of this zone came from the GraphQL API, possibly with
+                    # later updates from the REST API. It is more reliable than the data
+                    # from this one REST poll.
                     zone.update_with_json(zone_json, trust_suspension_sentinel=False)
                 else:
-                    # Not an ideal case. This means we discovered a Zone from the
-                    # REST API, which means we get incomplete data.
+                    # This zone came from the REST API and not from the GraphQL API, so
+                    # its data is not complete.
                     self._zones[zone_json["relay_id"]] = Zone.from_json(zone_json)
                 zones.append(self._zones[zone_json["relay_id"]])
             self._controllers[controller_id].zones = zones
             succeeded += 1
         if succeeded == 0 and last_err is not None:
-            # Nothing we polled worked. If some controller outside this batch has
-            # polled successfully before, the key is good and these failures are
-            # the expected per-controller kind, so stay quiet. Otherwise surface
-            # the error: NotAuthorizedError only if the key itself was rejected,
-            # APIError (retry next poll) for anything else.
+            # All the updates failed. If a controller that is not in this batch was
+            # successful before, the API key is good. In that case, we expect these
+            # failures and do not raise an error. If not, raise the error. It is
+            # NotAuthorizedError only if the API rejected the key. For all other
+            # failures it is APIError, and the caller can try again at the next poll.
             if not (self._rest_ok - set(controller_ids)):
                 raise last_err
 
     @throttle
     async def get_zone(self, zone_id: int) -> Zone:
-        """Retrieves a zone by its unique identifier.
+        """Gets one zone by its ID.
 
-        Always uses the GraphQL API (the REST API has no way to fetch a
-        single zone), throttled: once the GraphQL throttle is exhausted, the
-        last result for this zone id is returned instead, or ThrottledError
-        is raised if there is none yet.
+        This method always uses the GraphQL API, because the REST API cannot get one
+        zone. When no GraphQL tokens are left, it returns the last result for this zone
+        ID. If there is no such result, it raises ThrottledError.
 
-        :param zone_id: The zone's unique identifier.
+        :param zone_id: ID of the zone.
         :rtype: Zone
         """
-        # The REST API doesn't allow us to fetch a single zone, so we'll just
-        # query the GraphQL API instead.
+        # The REST API cannot get one zone, so we query the GraphQL API.
         #
-        # Since we don't know what controller a particular zone is associated
-        # with without inspecting each controller, we don't bother with updating
-        # the _zones cache.
+        # We do not update the _zones cache. To know which controller has the zone, we
+        # would have to examine every controller.
         #
-        # This method isn't used by HomeAssistant, so the inconsistency is
-        # probably fine.
+        # Home Assistant does not use this method, so this difference is probably not a
+        # problem.
         return await self._gql_client.get_zone(zone_id)
 
     async def start_zone(
@@ -362,12 +363,12 @@ class HybridClient(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts a zone's run cycle. Always uses the GraphQL API.
+        """Starts a zone. Always uses the GraphQL API.
 
         :param zone: The zone to start.
-        :param mark_run_as_scheduled: Whether to mark the zone as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zone. If not
-            specified (or zero), will run for its default configured time.
+        :param mark_run_as_scheduled: Whether to record this run as a scheduled run.
+        :param custom_run_duration: Time to run the zone, in seconds. If this is
+            zero, the zone runs for its configured time.
         """
         return await self._gql_client.start_zone(
             zone, mark_run_as_scheduled, custom_run_duration
@@ -386,62 +387,62 @@ class HybridClient(HydrawiseBase):
         mark_run_as_scheduled: bool = False,
         custom_run_duration: int = 0,
     ) -> None:
-        """Starts all zones attached to a controller. Always uses the GraphQL API.
+        """Starts all the zones of a controller. Always uses the GraphQL API.
 
-        :param controller: The controller whose zones to start.
-        :param mark_run_as_scheduled: Whether to mark the zones as having run as scheduled.
-        :param custom_run_duration: Duration (in seconds) to run the zones. If not
-            specified (or zero), will run for each zone's default configured time.
+        :param controller: The controller that has the zones.
+        :param mark_run_as_scheduled: Whether to record these runs as scheduled runs.
+        :param custom_run_duration: Time to run each zone, in seconds. If this is
+            zero, each zone runs for its configured time.
         """
         return await self._gql_client.start_all_zones(
             controller, mark_run_as_scheduled, custom_run_duration
         )
 
     async def stop_all_zones(self, controller: Controller) -> None:
-        """Stops all zones attached to a controller. Always uses the GraphQL API.
+        """Stops all the zones of a controller. Always uses the GraphQL API.
 
-        :param controller: The controller whose zones to stop.
+        :param controller: The controller that has the zones.
         """
         return await self._gql_client.stop_all_zones(controller)
 
     async def suspend_zone(self, zone: Zone, until: datetime) -> None:
-        """Suspends a zone's schedule. Always uses the GraphQL API.
+        """Suspends the schedule of a zone. Always uses the GraphQL API.
 
         :param zone: The zone to suspend.
-        :param until: When the suspension should end.
+        :param until: Time when the suspension ends.
         """
         return await self._gql_client.suspend_zone(zone, until)
 
     async def resume_zone(self, zone: Zone) -> None:
-        """Resumes a zone's schedule. Always uses the GraphQL API.
+        """Resumes the schedule of a zone. Always uses the GraphQL API.
 
-        :param zone: The zone whose schedule to resume.
+        :param zone: The zone to resume.
         """
         return await self._gql_client.resume_zone(zone)
 
     async def suspend_all_zones(self, controller: Controller, until: datetime) -> None:
-        """Suspends the schedule of all zones attached to a given controller.
+        """Suspends the schedules of all the zones of a controller.
 
         Always uses the GraphQL API.
 
-        :param controller: The controller whose zones to suspend.
-        :param until: When the suspension should end.
+        :param controller: The controller that has the zones.
+        :param until: Time when the suspension ends.
         """
         return await self._gql_client.suspend_all_zones(controller, until)
 
     async def resume_all_zones(self, controller: Controller) -> None:
-        """Resumes the schedule of all zones attached to the given controller.
+        """Resumes the schedules of all the zones of a controller.
 
         Always uses the GraphQL API.
 
-        :param controller: The controller whose zones to resume.
+        :param controller: The controller that has the zones.
         """
         return await self._gql_client.resume_all_zones(controller)
 
     async def delete_zone_suspension(self, suspension: ZoneSuspension) -> None:
-        """Removes a specific zone suspension. Always uses the GraphQL API.
+        """Deletes one suspension of a zone. Always uses the GraphQL API.
 
-        Useful when there are multiple suspensions for a zone in effect.
+        Use this method when a zone has more than one suspension.
 
         :param suspension: The suspension to delete.
         """
@@ -449,32 +450,32 @@ class HybridClient(HydrawiseBase):
 
     @throttle
     async def get_sensors(self, controller: Controller) -> list[Sensor]:
-        """Retrieves sensors associated with the given controller.
+        """Gets the sensors of a controller.
 
-        Always uses the GraphQL API, throttled: once the GraphQL throttle is
-        exhausted, the last result for this controller is returned instead,
-        or ThrottledError is raised if there is none yet.
+        This method always uses the GraphQL API. When no GraphQL tokens are left, it
+        returns the last result for this controller. If there is no such result, it
+        raises ThrottledError.
 
-        :param controller: Controller whose sensors to fetch.
+        :param controller: Controller that has the sensors.
         :rtype: list[Sensor]
         """
         return await self._gql_client.get_sensors(controller)
 
     async def update_master_valve(self, controller: Controller, zone: Zone) -> None:
-        """Updates the controller's master valve. Always uses the GraphQL API.
+        """Sets the master valve of a controller. Always uses the GraphQL API.
 
-        :param controller: Controller whose master valve to update.
-        :param zone: Zone to use as the controller's master valve.
+        :param controller: Controller to change.
+        :param zone: Zone to use as the master valve.
         """
         return await self._gql_client.update_master_valve(controller, zone)
 
     async def get_water_flow_summary(
         self, controller: Controller, sensor: Sensor, start: datetime, end: datetime
     ) -> SensorFlowSummary:
-        """Retrieves the water flow summary for a given sensor. Always uses the GraphQL API.
+        """Gets the water flow summary of a sensor. Always uses the GraphQL API.
 
-        :param controller: Controller that controls the sensor.
-        :param sensor: Sensor for which a water flow summary is fetched.
+        :param controller: Controller that has the sensor.
+        :param sensor: Flow sensor to get the summary for.
         :param start: Start time.
         :param end: End time.
         :rtype: SensorFlowSummary
@@ -486,11 +487,11 @@ class HybridClient(HydrawiseBase):
     async def get_watering_report(
         self, controller: Controller, start: datetime, end: datetime
     ) -> list[WateringReportEntry]:
-        """Retrieves a watering report for the given controller and time period.
+        """Gets the watering report of a controller for a time period.
 
         Always uses the GraphQL API.
 
-        :param controller: The controller whose watering report to generate.
+        :param controller: The controller to get the report for.
         :param start: Start time.
         :param end: End time.
         """
@@ -499,12 +500,12 @@ class HybridClient(HydrawiseBase):
     async def get_water_use_summary(
         self, controller: Controller, start: datetime, end: datetime
     ) -> ControllerWaterUseSummary:
-        """Calculate the water use for the given controller and time period.
+        """Calculates the water use of a controller for a time period.
 
         Always uses the GraphQL API.
 
-        :param controller: The controller whose water use to report.
-        :param start: Start time
+        :param controller: The controller to calculate the water use for.
+        :param start: Start time.
         :param end: End time.
         """
         return await self._gql_client.get_water_use_summary(controller, start, end)
@@ -515,14 +516,14 @@ class HybridClient(HydrawiseBase):
         program: StandardProgram,
         days: Iterable[DaysOfWeekEnum],
     ) -> None:
-        """Updates the run days of a standard watering program.
+        """Sets the days on which a standard watering program runs.
 
         Always uses the GraphQL API.
 
-        :param controller: The controller that owns the program.
-        :param program: The standard program to update.
-        :param days: Weekdays on which the program should run. Pass an empty
-            iterable to disable all days.
+        :param controller: The controller that has the program.
+        :param program: The standard program to change.
+        :param days: Days of the week on which the program runs. If this is
+            empty, the program does not run on any day.
         """
         return await self._gql_client.set_standard_program_days(
             controller, program, days

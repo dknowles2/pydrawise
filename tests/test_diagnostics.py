@@ -25,8 +25,8 @@ def test_redacts_account_and_controller_identity(user: User):
     assert controller["name"] == REDACTED
     assert controller["hardware"]["serial_number"] == REDACTED
 
-    # Everything that identifies *equipment* rather than a person is kept: it's
-    # what makes a dump useful.
+    # The dump keeps the values that identify *equipment* and not a person,
+    # because they make the dump useful.
     assert controller["id"] == 9876
     assert controller["software_version"] == "s0"
     assert controller["hardware"]["model"]["name"] == "HPC 10"
@@ -37,9 +37,9 @@ def test_redacts_account_and_controller_identity(user: User):
 
 
 def test_dump_is_json_serializable(user: User, zone: Zone):
-    # Serializing with no `default` is the point: Home Assistant hands
-    # diagnostics data to its own encoder, which must not have to know about
-    # timedelta, datetime, or any pydrawise type.
+    # We do not set `default`, because Home Assistant uses its own encoder for
+    # diagnostics data. That encoder must not need to know about timedelta,
+    # datetime or the pydrawise types.
     dump = json.loads(json.dumps(redacted_dump({"user": user, "zone": zone})))
 
     [controller] = dump["user"]["controllers"]
@@ -62,10 +62,10 @@ def test_extra_redact(controller: Controller, zone: Zone):
     assert dump["controller"]["hardware"]["model"]["name"] == REDACTED
     assert dump["controller"]["sensors"][0]["name"] == REDACTED
     assert dump["zone"]["name"] == REDACTED
-    # Only the named field is affected.
+    # Only the field with this name changes.
     assert dump["controller"]["id"] == 9876
-    # Raw JSON (what legacy.LegacyHydrawise exposes) has no dataclass field to
-    # carry a marker, so `extra_redact` matches mapping keys too.
+    # Raw JSON (from legacy.LegacyHydrawise) has no dataclass fields to mark as
+    # sensitive. Thus, `extra_redact` also applies to the keys of a mapping.
     assert redacted_dump({"relay": {"name": "Zone A"}}, extra_redact=["name"]) == {
         "relay": {"name": REDACTED}
     }
@@ -92,17 +92,18 @@ def test_conversions():
     assert redacted_dump(time(6, 0)) == "06:00:00"
     assert redacted_dump(timedelta(seconds=90)) == 90.0
     assert redacted_dump((1, {2}, True, None, "x")) == [1, [2], True, None, "x"]
-    # Keys JSON can't express become strings.
+    # Keys that JSON does not permit become strings.
     assert redacted_dump({(1, 2): "x"}) == {"[1, 2]": "x"}
-    # An unknown type is described rather than failing to serialize.
+    # An unknown type becomes a description and does not cause an error.
     assert redacted_dump(Ellipsis) == "Ellipsis"
-    # Passing a dataclass *type* dumps the type, not its fields.
+    # If you pass a dataclass *type*, the dump contains the type and not its
+    # fields.
     assert redacted_dump(User).endswith("User'>")
 
 
 @dataclass
 class _CallerData:
-    """Stands in for a caller's own wrapper around pydrawise objects."""
+    """Represents an object from the caller that contains pydrawise objects."""
 
     controllers: dict[int, Controller] = field(default_factory=dict)
     secret: str | None = field(default=None, metadata={_SENSITIVE_FIELD_METADATA: True})
@@ -112,7 +113,7 @@ def test_walks_foreign_dataclasses(controller: Controller):
     dump = redacted_dump(_CallerData(controllers={controller.id: controller}))
 
     assert dump["controllers"][9876]["hardware"]["serial_number"] == REDACTED
-    # A sensitive field with no value stays None: "the API sent nothing here"
-    # is worth knowing and discloses nothing.
+    # A sensitive field without a value stays None. This shows that the API sent
+    # no value, and it does not show private data.
     assert dump["secret"] is None
     assert redacted_dump(_CallerData(secret="s3cret"))["secret"] == REDACTED

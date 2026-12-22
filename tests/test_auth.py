@@ -107,7 +107,7 @@ async def test_hybrid_auth_check_raises_on_invalid_rest_api_key(
 
 
 async def test_token_fetch_error_uses_message(mock_server):
-    """An error response's human-readable message becomes the exception text."""
+    """The exception text is the message from the error response."""
     a = auth.Auth("__username__", "__bad_password__")
     mock_server.add(
         "POST",
@@ -120,7 +120,7 @@ async def test_token_fetch_error_uses_message(mock_server):
 
 
 async def test_token_fetch_error_without_message_falls_back_to_error_code(mock_server):
-    """Not every error response carries a "message"; the error code is used instead."""
+    """If the error response has no "message", the exception text is the error code."""
     a = auth.Auth("__username__", "__bad_password__")
     mock_server.add(
         "POST",
@@ -133,7 +133,7 @@ async def test_token_fetch_error_without_message_falls_back_to_error_code(mock_s
 
 
 async def test_token_fetch_error_clears_any_existing_token(mock_server, token_payload):
-    """A failed refresh must not leave a stale token behind."""
+    """If a refresh fails, the old token must not stay."""
     a = auth.Auth("__username__", "__password__")
     with freeze_time("2023-01-01 01:00:00") as t:
         mock_server.add(
@@ -142,7 +142,7 @@ async def test_token_fetch_error_clears_any_existing_token(mock_server, token_pa
         await a.check_token()
         assert a._token is not None
 
-        # Advance past the refresh window so the next check refreshes.
+        # Move the time forward, so that the next check refreshes the token.
         t.tick(timedelta(minutes=2))
         mock_server.add(
             "POST",
@@ -175,7 +175,7 @@ async def test_rest_auth_check_raises_on_invalid_api_key(mock_server):
 
 
 async def test_rest_auth_raises_api_error_for_other_http_errors(mock_server):
-    """A non-404 failure is a request failure, not a bad API key."""
+    """A failure that is not a 404 is a request failure, not a bad API key."""
     a = auth.RestAuth("__api_key__")
     mock_server.add("GET", "/api/v1/customerdetails.php", status=500, body="boom")
     with pytest.raises(APIError, match="HTTP 500") as exc_info:
@@ -184,7 +184,7 @@ async def test_rest_auth_raises_api_error_for_other_http_errors(mock_server):
 
 
 async def test_rest_auth_raises_not_authorized_on_401(mock_server):
-    """401 is the one status that means the API key itself was rejected."""
+    """Status 401 always means that the API key was rejected."""
     a = auth.RestAuth("__api_key__")
     mock_server.add(
         "GET", "/api/v1/customerdetails.php", status=401, body="Unauthorized"
@@ -194,11 +194,11 @@ async def test_rest_auth_raises_not_authorized_on_401(mock_server):
 
 
 async def test_rest_auth_raises_api_error_on_403(mock_server):
-    """A 403 is transient or controller-specific; it must not trigger reauth.
+    """A 403 is temporary or applies to one controller. It must not cause a new login.
 
-    See home-assistant/core#192025: mapping this to NotAuthorizedError made
-    Home Assistant start a reauthentication flow over a poll that succeeded
-    again minutes later with the same credentials.
+    See home-assistant/core#192025. When this error was a NotAuthorizedError,
+    Home Assistant asked the user to log in again. But the same credentials
+    worked again some minutes later.
     """
     a = auth.RestAuth("__api_key__")
     mock_server.add("GET", "/api/v1/customerdetails.php", status=403, body="Forbidden")
@@ -207,8 +207,8 @@ async def test_rest_auth_raises_api_error_on_403(mock_server):
 
 
 async def test_rest_auth_raises_api_error_on_connection_error(monkeypatch):
-    """A transport failure surfaces as APIError, not a bare aiohttp error."""
-    # Nothing is listening on port 1, so the connection is refused immediately.
+    """A network failure raises APIError, not an aiohttp error."""
+    # No server uses port 1, so the connection fails immediately.
     monkeypatch.setattr(auth, "REST_URL", "http://127.0.0.1:1/api/v1")
     a = auth.RestAuth("__api_key__")
     with pytest.raises(APIError) as exc_info:
@@ -217,13 +217,13 @@ async def test_rest_auth_raises_api_error_on_connection_error(monkeypatch):
 
 
 async def test_rest_auth_raises_api_error_on_timeout(mock_server, monkeypatch):
-    """A timeout surfaces as APIError with a non-empty message."""
+    """A timeout raises APIError with a message that is not empty."""
     monkeypatch.setattr(auth, "REQUEST_TIMEOUT", ClientTimeout(total=0.05))
     a = auth.RestAuth("__api_key__")
     mock_server.add("GET", "/api/v1/customerdetails.php", payload={}, delay=1)
     with pytest.raises(APIError) as exc_info:
         await a.check()
-    # TimeoutError stringifies to "", so the type name stands in for it.
+    # The text of a TimeoutError is "", so we use the name of the type.
     assert str(exc_info.value)
 
 
@@ -240,7 +240,7 @@ async def test_rest_auth_redacts_api_key_on_http_errors(mock_server, status):
 
 
 async def test_auth_owns_its_sessions_by_default(mock_token_fetch):
-    """With no session passed in, each request gets an ephemeral one."""
+    """If the caller gives no session, each request uses a new one."""
     a = auth.Auth("__username__", "__password__")
     assert a.session is None
     assert await a.check() is True
@@ -249,7 +249,7 @@ async def test_auth_owns_its_sessions_by_default(mock_token_fetch):
 async def test_auth_uses_injected_session(
     mock_token_fetch, client_session: ClientSession, session_spy
 ):
-    """A caller-supplied session is used for the token fetch and left open."""
+    """The token request uses the caller's session and does not close it."""
     calls = session_spy(client_session)
     a = auth.Auth("__username__", "__password__", session=client_session)
     assert a.session is client_session
@@ -262,7 +262,7 @@ async def test_auth_uses_injected_session(
 async def test_rest_auth_uses_injected_session(
     mock_server, client_session: ClientSession, session_spy
 ):
-    """A caller-supplied session is used for REST requests and left open."""
+    """REST requests use the caller's session and do not close it."""
     calls = session_spy(client_session)
     a = auth.RestAuth("__api_key__", session=client_session)
     assert a.session is client_session
@@ -278,7 +278,7 @@ async def test_rest_auth_uses_injected_session(
 async def test_hybrid_auth_injected_session_covers_both_apis(
     mock_server, token_payload, client_session: ClientSession, session_spy
 ):
-    """One session passed to HybridAuth serves both the GraphQL and REST halves."""
+    """HybridAuth uses one session for both GraphQL and REST."""
     calls = session_spy(client_session)
     a = auth.HybridAuth(
         "__username__", "__password__", "__api_key__", session=client_session
@@ -294,7 +294,7 @@ async def test_hybrid_auth_injected_session_covers_both_apis(
 
 
 async def test_pinned_timeouts_cap_connect_separately():
-    """Passing a ClientTimeout drops aiohttp's own connect ceiling, so pin it."""
+    """A ClientTimeout removes the aiohttp limit on connection time, so we must set it."""
     for timeout in (auth.DEFAULT_TIMEOUT, auth.REQUEST_TIMEOUT):
         assert timeout.total is not None
         assert timeout.sock_connect is not None

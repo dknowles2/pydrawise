@@ -453,7 +453,7 @@ async def test_get_water_use_summary_without_sensor(
 
 
 async def test_mutation_falsy_response_raises(api: Hydrawise, mock_session, zone_json):
-    """A mutation returning a falsy non-dict is treated as a failed boolean result."""
+    """If a mutation returns a false value that is not a dict, the mutation failed."""
     mock_session.execute.return_value = {"stopZone": False}
     zone = deserialize(Zone, zone_json)
     with pytest.raises(MutationError):
@@ -463,7 +463,7 @@ async def test_mutation_falsy_response_raises(api: Hydrawise, mock_session, zone
 async def test_mutation_truthy_bool_response_succeeds(
     api: Hydrawise, mock_session, zone_json
 ):
-    """A truthy non-dict response is a successful boolean mutation."""
+    """If a mutation returns a true value that is not a dict, the mutation was successful."""
     mock_session.execute.return_value = {"stopZone": True}
     zone = deserialize(Zone, zone_json)
     await api.stop_zone(zone)
@@ -490,7 +490,7 @@ async def test_update_master_valve(
 async def test_get_water_flow_summary_unknown_sensor(
     api: Hydrawise, mock_session, controller_json, flow_sensor_json
 ):
-    """Asking for a sensor the controller doesn't have is an error, not an empty result."""
+    """If the controller does not have the sensor, the result is an error and is not empty."""
     mock_session.execute.return_value = {"controller": {"sensors": []}}
     ctrl = deserialize(Controller, controller_json)
     sensor = deserialize(Sensor, flow_sensor_json)
@@ -503,7 +503,7 @@ async def test_get_water_flow_summary_unknown_sensor(
 async def test_get_water_flow_summary_sensor_without_flow(
     api: Hydrawise, mock_session, controller_json, flow_sensor_json
 ):
-    """A sensor that reports no flow information at all is an error."""
+    """If a sensor has no flow information, the result is an error."""
     mock_session.execute.return_value = {"controller": {"sensors": [flow_sensor_json]}}
     ctrl = deserialize(Controller, controller_json)
     sensor = deserialize(Sensor, flow_sensor_json)
@@ -522,12 +522,12 @@ async def test_get_water_use_summary_ignores_malformed_report_entries(
     flow_sensor_json,
     flow_summary_json,
 ):
-    """Entries missing a run event or a zone must not corrupt the per-zone totals.
+    """Entries without a run event or a zone must not change the totals of the zones.
 
-    They are dropped by _prune_watering_report_entries rather than by the
-    `zone is None` guard in the summing loop: _optional_field's fall-back
-    turns a null or unparseable runEvent into a default object, never None, so
-    such an entry arrives with no reported start or end time and is pruned.
+    _prune_watering_report_entries removes these entries. The `zone is None`
+    check in the loop does not remove them. If runEvent is null or not valid,
+    _optional_field replaces it with a default object, and not with None. Thus,
+    the entry has no reported start or end time, and the function removes it.
     """
     report = deepcopy(watering_report_json)
     [real_entry] = report["watering"]
@@ -548,7 +548,7 @@ async def test_get_water_use_summary_ignores_malformed_report_entries(
     summary = await api.get_water_use_summary(
         ctrl, datetime(2023, 12, 1, 0, 0, 0), datetime(2023, 12, 4, 0, 0, 0)
     )
-    # Only the one well-formed entry is counted.
+    # Only the one valid entry is counted.
     assert summary.active_time_by_zone_id == {5955343: timedelta(seconds=1200)}
     assert summary.total_active_time == timedelta(seconds=1200)
     assert summary.total_active_use == 34.000263855044786
@@ -562,10 +562,10 @@ async def test_get_water_use_summary_takes_unit_from_flow_sensor(
     flow_sensor_json,
     flow_summary_json,
 ):
-    """A flow sensor supplies the unit when no watering happened in the window.
+    """The unit comes from a flow sensor if there was no watering in the time period.
 
-    All measured use is then inactive -- water passed the meter without any
-    zone running.
+    In this case, all the measured use is inactive. Water went through the
+    meter, but no zone ran.
     """
     mock_session.execute.return_value = {
         "controller": {
@@ -584,7 +584,7 @@ async def test_get_water_use_summary_takes_unit_from_flow_sensor(
 
 
 async def test_client_targets_the_graphql_url(mock_auth):
-    """Without an injected session, gql builds and owns its own."""
+    """If the caller gives no session, gql creates its own session."""
     api = Hydrawise(mock_auth)
     transport = api._client().transport
     assert isinstance(transport, AIOHTTPTransport)
@@ -593,7 +593,7 @@ async def test_client_targets_the_graphql_url(mock_auth):
 
 
 async def test_client_sends_bearer_token_per_request(api: Hydrawise, mock_session):
-    """The auth token rides along on each request, not on the session."""
+    """The authentication token is sent with each request. It is not set on the session."""
     mock_session.execute.return_value = {"me": {}}
     await api._query(DSL_SCHEMA.Query.me.select(DSL_SCHEMA.User.id))
     extra_args = mock_session.execute.await_args.kwargs["extra_args"]
@@ -601,7 +601,7 @@ async def test_client_sends_bearer_token_per_request(api: Hydrawise, mock_sessio
 
 
 async def test_mutation_sends_bearer_token_per_request(api: Hydrawise, mock_session):
-    """Mutations carry the same per-request Authorization header as queries."""
+    """Mutations send the same Authorization header as queries."""
     mock_session.execute.return_value = {
         "stopZone": {"status": "OK", "summary": "stopped"}
     }
@@ -614,12 +614,13 @@ async def test_mutation_sends_bearer_token_per_request(api: Hydrawise, mock_sess
 
 
 async def test_client_sends_an_explicit_timeout(api: Hydrawise, mock_session):
-    """Requests pin their own timeout instead of inheriting the session's."""
+    """Requests set their own timeout and do not use the timeout of the session."""
     mock_session.execute.return_value = {"me": {}}
     await api._query(DSL_SCHEMA.Query.me.select(DSL_SCHEMA.User.id))
     extra_args = mock_session.execute.await_args.kwargs["extra_args"]
     assert extra_args["timeout"] == GRAPHQL_TIMEOUT
-    # Pinned alongside total so a dead peer can't consume the whole budget.
+    # This is also set, so that a server that does not respond cannot use all
+    # the time.
     assert GRAPHQL_TIMEOUT.sock_connect is not None
 
 
@@ -629,7 +630,7 @@ async def test_query_timeout_raises_api_error(
     mock_auth,
     client_session: aiohttp.ClientSession,
 ):
-    """A stalled request is cut off by our timeout, not the session's."""
+    """Our timeout stops a slow request, not the timeout of the session."""
     monkeypatch.setattr(client_module, "GRAPHQL_URL", mock_server.url("/graph"))
     monkeypatch.setattr(
         client_module, "GRAPHQL_TIMEOUT", aiohttp.ClientTimeout(total=0.1)
@@ -638,7 +639,7 @@ async def test_query_timeout_raises_api_error(
         "POST", "/graph", status=200, payload={"data": {"me": {"id": 1}}}, delay=5
     )
     mock_auth.session = client_session
-    # The session would otherwise wait far longer than the request's timeout.
+    # The timeout of the session is much longer than the timeout of the request.
     assert client_session.timeout.total is not None
     assert client_session.timeout.total > 1
 
@@ -649,7 +650,7 @@ async def test_query_timeout_raises_api_error(
 
 
 async def test_client_app_id_is_sent_as_a_query_param(api: Hydrawise, mock_session):
-    """app_id rides along on queries as the appVersion param."""
+    """Queries send app_id as the appVersion parameter."""
     mock_session.execute.return_value = {"me": {}}
     await api._query(DSL_SCHEMA.Query.me.select(DSL_SCHEMA.User.id))
     assert mock_session.execute.await_args.kwargs["extra_args"]["params"] == {
@@ -658,7 +659,7 @@ async def test_client_app_id_is_sent_as_a_query_param(api: Hydrawise, mock_sessi
 
 
 async def test_client_without_app_id_sends_no_extra_params(mock_auth, mock_client):
-    """An empty app_id omits the param entirely rather than sending a blank one."""
+    """If app_id is empty, the parameter is not sent."""
     api = Hydrawise(mock_auth, app_id="")
     with patch.object(api, "_client", return_value=mock_client):
         session = mock_client.__aenter__.return_value
@@ -670,7 +671,7 @@ async def test_client_without_app_id_sends_no_extra_params(mock_auth, mock_clien
 async def test_client_borrows_an_injected_session(
     mock_auth, client_session: aiohttp.ClientSession
 ):
-    """A session supplied via auth is adopted as-is and never closed by us."""
+    """We use the session from the auth object without changes, and never close it."""
     mock_auth.session = client_session
     api = Hydrawise(mock_auth)
     transport = api._client().transport
@@ -693,7 +694,7 @@ async def test_query_over_injected_session_carries_auth_header(
     client_session: aiohttp.ClientSession,
     session_spy,
 ):
-    """End to end: the borrowed session reaches the wire with our credentials."""
+    """Full test: a request through the caller's session contains our credentials."""
     monkeypatch.setattr(client_module, "GRAPHQL_URL", mock_server.url("/graph"))
     mock_server.add("POST", "/graph", status=200, payload={"data": {"me": {"id": 1}}})
     calls = session_spy(client_session)
@@ -721,7 +722,7 @@ async def test_query_over_injected_session_carries_auth_header(
 async def test_query_transport_errors_raise_api_error(
     api: Hydrawise, mock_session, err
 ):
-    """Transport-level failures surface as APIError, chained to the original."""
+    """Network failures raise APIError, and __cause__ contains the original error."""
     mock_session.execute.side_effect = err
     with pytest.raises(APIError) as exc_info:
         await api.get_user()
@@ -761,7 +762,7 @@ async def test_mutation_auth_errors_raise_not_authorized(
 
 
 async def test_token_fetch_network_error_raises_api_error(mock_auth):
-    """A network failure while fetching the token (building the client) is wrapped too."""
+    """A network failure during the token request also raises APIError."""
     err = aiohttp.ClientConnectionError("boom")
     mock_auth.token.side_effect = err
     api = Hydrawise(mock_auth)
@@ -771,7 +772,7 @@ async def test_token_fetch_network_error_raises_api_error(mock_auth):
 
 
 async def test_token_fetch_auth_error_is_not_wrapped(mock_auth):
-    """pydrawise's own errors from the auth layer pass through unchanged."""
+    """The client does not change the pydrawise errors from the auth object."""
     err = NotAuthorizedError("bad credentials")
     mock_auth.token.side_effect = err
     api = Hydrawise(mock_auth)
@@ -781,7 +782,7 @@ async def test_token_fetch_auth_error_is_not_wrapped(mock_auth):
 
 
 async def test_non_transport_errors_are_not_wrapped(api: Hydrawise, mock_session):
-    """Only transport-level failures become APIError; other bugs surface as-is."""
+    """Only network failures become APIError. Other errors do not change."""
     mock_session.execute.side_effect = ValueError("not a transport error")
     with pytest.raises(ValueError, match="not a transport error"):
         await api.get_user()
@@ -848,7 +849,7 @@ def _standard_program_json(
 
 
 async def test_set_standard_program_days(api: Hydrawise, mock_session, controller):
-    """Fetches current program details and preserves adjustments, run times, and null dates."""
+    """Gets the current program, and keeps its adjustments, run times and null dates."""
     mock_session.execute.side_effect = [
         {"controller": {"programs": [{}, _standard_program_json()]}},
         {"updateStandardProgram": {"id": 42}},
@@ -892,7 +893,7 @@ async def test_set_standard_program_days(api: Hydrawise, mock_session, controlle
 async def test_set_standard_program_days_empty_and_time_range(
     api: Hydrawise, mock_session, controller
 ):
-    """Empty days produces '0000000' and non-null timeRange bounds are preserved as timestamps."""
+    """If days is empty, the pattern is '0000000'. The timeRange dates stay as timestamps."""
     mock_session.execute.side_effect = [
         {
             "controller": {

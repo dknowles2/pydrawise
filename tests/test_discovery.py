@@ -12,7 +12,7 @@ from pydrawise.discovery import (
 )
 from pydrawise.schema import Controller, ControllerHardware
 
-# The one controller these helpers were derived from.
+# Data from the one controller that we used to write these functions.
 MAC = "60:8a:10:b3:60:90"
 SERIAL = "0310b36090"
 HOSTNAME = "hydrawise-6090"
@@ -65,15 +65,15 @@ def test_is_hydrawise_mac():
 def test_serial_matches_mac():
     assert serial_matches_mac(SERIAL, MAC)
     assert serial_matches_mac(SERIAL.upper(), "608a10b36090")
-    # Only the trailing four bytes matter: a different leading product code or
-    # OUI still identifies the same device.
+    # The function compares only the last four bytes. If the product code or the
+    # OUI is different, the values still identify the same device.
     assert serial_matches_mac("9910b36090", MAC)
     assert serial_matches_mac(SERIAL, "aa:bb:10:b3:60:90")
 
 
 def test_serial_matches_mac_mismatch():
     assert not serial_matches_mac("0310b36091", MAC)
-    assert not serial_matches_mac("03b36090", MAC)  # right tail, wrong byte
+    assert not serial_matches_mac("03b36090", MAC)  # correct end, but one byte is wrong
     assert not serial_matches_mac("", MAC)
     assert not serial_matches_mac("6090", MAC)  # too short to compare
 
@@ -127,7 +127,7 @@ def test_find_controller_by_hostname():
 def test_find_controller_by_mac_and_hostname():
     want = controller(SERIAL)
     assert find_controller([want], mac=MAC, hostname=HOSTNAME) is want
-    # Both have to match.
+    # Both values must match.
     assert find_controller([want], mac=MAC, hostname="hydrawise-1234") is None
     assert find_controller([want], mac="aa:bb:cc:dd:60:90", hostname=HOSTNAME) is None
 
@@ -138,12 +138,12 @@ def test_find_controller_no_match():
 
 
 def test_find_controller_ambiguous(caplog):
-    # Two controllers whose serial numbers share a hostname suffix.
+    # Two controllers with serial numbers that match the same hostname.
     controllers = [controller("0310aabb6090", id=1), controller(SERIAL, id=2)]
     with caplog.at_level(logging.WARNING, logger="pydrawise"):
         assert find_controller(controllers, hostname=HOSTNAME) is None
     assert "ambiguous" in caplog.text
-    # The MAC disambiguates them.
+    # The MAC address shows which one is correct.
     found = find_controller(controllers, mac=MAC)
     assert found is not None
     assert found.id == 2
