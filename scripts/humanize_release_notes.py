@@ -120,7 +120,8 @@ def main() -> None:
 
     repo = os.environ["GITHUB_REPOSITORY"]
     release = f"repos/{repo}/releases/{args.release_id}"
-    original = json.loads(gh("api", release))["body"].strip()
+    data = json.loads(gh("api", release))
+    original = data["body"].strip()
     if "(#" not in original:
         print("The release has no pull requests. There is nothing to rewrite.")
         return
@@ -134,7 +135,10 @@ def main() -> None:
     if args.dry_run:
         print(body)
         return
-    gh("api", "-X", "PATCH", release, "--input", "-", stdin=json.dumps({"body": body}))
+    # Always send the tag. If it is missing, GitHub replaces the tag of a draft with a
+    # temporary `untagged-...` name.
+    update = {"body": body, "tag_name": data["tag_name"]}
+    gh("api", "-X", "PATCH", release, "--input", "-", stdin=json.dumps(update))
 
 
 if __name__ == "__main__":
