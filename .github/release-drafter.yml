@@ -18,6 +18,6 @@ categories:
     when:
       labels:
         - dependencies
-template: |
-  ## What's Changed
-  $CHANGES
+# The workflow adds text before and after the template. The empty lines are necessary for
+# correct Markdown.
+template: "\n\n$CHANGES\n\n"
