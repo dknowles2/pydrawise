@@ -189,10 +189,14 @@ New methods that use mutations must call `_mutation()`. Do not write this logic 
 
 ## Release notes
 
-`.github/workflows/release-drafter.yml` updates the draft release after each push to `main`. First,
-Release Drafter makes a list of the merged pull requests. Then `scripts/humanize_release_notes.py`
-asks Claude to write a description from the list and from the pull request descriptions. Each run
-writes the notes again, so manual edits to a draft are lost at the next merge.
+`.github/workflows/release-drafter.yml` updates the draft release after each push to `main`. It also
+runs daily, to add Dependabot auto-merges, which do not start the workflow. The daily run does nothing
+if the draft is current.
+
+First, Release Drafter makes a list of the merged pull requests. Then
+`scripts/humanize_release_notes.py` asks Claude to write a description from the list and from the pull
+request descriptions. Each update writes the notes again, so manual edits to a draft are lost at the
+next merge.
 
 The script uses a Claude subscription through the Claude Code CLI, and not an API key. It needs the
 repository secret `CLAUDE_CODE_OAUTH_TOKEN`. To make this token, run `claude setup-token`. The token is

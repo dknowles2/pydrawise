@@ -4,9 +4,10 @@ name: Release Drafter
   push:
     branches:
       - main
-  # Update the draft version on the 1st of each month, also when there are no merges.
+  # Dependabot auto-merges use GITHUB_TOKEN, so they do not start this workflow. The daily
+  # run adds them to the draft. It also updates the draft version when a new month starts.
   schedule:
-    - cron: "5 6 1 * *"
+    - cron: "5 6 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -42,17 +43,39 @@ jobs:
           fi
           echo "version=${prefix}.${patch}" >> "$GITHUB_OUTPUT"
 
+      # The draft is current if it has the correct version, the latest pull request, and the
+      # text from Claude. Then a scheduled run has nothing to do.
+      - name: Check if the draft is current
+        id: check
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          latest_pr="$(git log -1 --format=%s | grep -oE '\(#[0-9]+\)$' || true)"
+          body="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq ".[] | select(.draft and .tag_name == \"${VERSION}\") | .body")"
+          if [[ -n "${latest_pr}" && "${body}" == *"${latest_pr}"* \
+                && "${body}" == *"<summary>All changes</summary>"* ]]; then
+            echo "The draft is current."
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          VERSION: ${{ steps.calver.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: release-drafter/release-drafter@v8.0.0
         id: drafter
+        if: steps.check.outputs.current != 'true'
         with:
           version: ${{ steps.calver.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Claude Code
+        if: steps.check.outputs.current != 'true'
         run: npm install --global @anthropic-ai/claude-code@2.1.358
       # If this step fails, the draft keeps the list from Release Drafter.
       - name: Rewrite the release notes with Claude
+        if: steps.check.outputs.current != 'true'
         run: python3 scripts/humanize_release_notes.py "$RELEASE_ID"
         env:
           RELEASE_ID: ${{ steps.drafter.outputs.id }}
