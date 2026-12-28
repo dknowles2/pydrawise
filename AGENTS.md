@@ -187,6 +187,17 @@ New methods that use mutations must call `_mutation()`. Do not write this logic 
 - For cross-references in the docs, use `[Text][fully.qualified.path]` (mkdocs-autorefs). If the target
   is not in the docs, `mkdocs build --strict` fails. This is how we find spelling errors in the paths.
 
+## Release notes
+
+`.github/workflows/release-drafter.yml` updates the draft release after each push to `main`. First,
+Release Drafter makes a list of the merged pull requests. Then `scripts/humanize_release_notes.py`
+asks Claude to write a description from the list and from the pull request descriptions. Each run
+writes the notes again, so manual edits to a draft are lost at the next merge.
+
+The script uses a Claude subscription through the Claude Code CLI, and not an API key. It needs the
+repository secret `CLAUDE_CODE_OAUTH_TOKEN`. To make this token, run `claude setup-token`. The token is
+valid for one year.
+
 ## Testing conventions
 
 - To mock HTTP requests, use `MockServer` in `tests/conftest.py`. This is a real aiohttp `TestServer`,

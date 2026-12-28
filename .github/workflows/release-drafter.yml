@@ -11,6 +11,12 @@ name: Release Drafter
 
 permissions: {}
 
+# Each run writes the full draft again. Thus, only the latest run is necessary. This also
+# prevents an older run from replacing newer notes.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
   update_release_draft:
     runs-on: ubuntu-latest
@@ -37,7 +43,20 @@ jobs:
           echo "version=${prefix}.${patch}" >> "$GITHUB_OUTPUT"
 
       - uses: release-drafter/release-drafter@v8.0.0
+        id: drafter
         with:
           version: ${{ steps.calver.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
+      # If this step fails, the draft keeps the list from Release Drafter.
+      - name: Rewrite the release notes with Claude
+        run: python3 scripts/humanize_release_notes.py "$RELEASE_ID"
+        env:
+          RELEASE_ID: ${{ steps.drafter.outputs.id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A token for a Claude subscription, from `claude setup-token`. It is valid for
+          # one year.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
